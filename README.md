@@ -21,7 +21,8 @@ Risk categories use the DENR PM2.5 breakpoints (DAO 2020-14, 24-hour average).
 
 ```
 notebooks/
-  AQI_Watch_Ortigas_EDA_Merge.ipynb   Data retrieval, data-quality EDA, outliers, merge (CRISP-DM: Data Understanding & Preparation)
+  AQI_Watch_Ortigas_EDA_Merge.ipynb   Data retrieval, data-quality EDA, outliers, merge, split and format (CRISP-DM: Data Understanding & Preparation)
+  Interpolation_Check.ipynb           Stand-alone test of the gap-filling rule against real observations (evidence for decision 24; changes no data)
 docs/
   AQI_Watch_Data_Dictionary.md        Every table and column, with its role
   AQI_Watch_Documentation_Guide.md    How the group adds documentation

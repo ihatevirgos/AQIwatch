@@ -35,8 +35,9 @@ Source: OpenAQ v3 · hourly, **has gaps** · File: `table1_openaq_pm25_hourly_ra
 | `observed_count` | How many raw readings went into the hourly average | count | Quality check (duplicate resolution) |
 | `percent_coverage` | Share of expected readings received that hour | %, 0–100 | Quality check (< 25% → missing; see decision 5) |
 
-### Table 1b — Nearest other PM2.5 station
-Same columns as Table 1. Used **only** for the accuracy cross-check (daily correlation); never merged. File: `table1b_openaq_neighbor_hourly_raw.csv`
+### Table 1b — Comparison station
+Same columns as Table 1. Used **only** for the accuracy cross-check (daily correlation); never merged. File: `table1b_openaq_neighbor_<sensor_id>.csv` (the file name carries the station's sensor ID, so a stale file from a different station is never reused).
+The station is chosen from `table1a_openaq_stations_25km.csv` (same columns as Table 1a, plus `overlap_days` and `reference_grade` added in the notebook): the nearest **reference-grade** station within 25 km if any, otherwise the nearest low-cost station within 5 km sharing at least 180 days with the study period.
 
 ### Table 2 — Weather
 Source: Open-Meteo historical archive · hourly, complete · File: `table2_openmeteo_weather_hourly.csv`
@@ -109,7 +110,7 @@ One row per hour. Built from Table 4 (spine) ← left join Table 1 (cleaned) ←
 | `event` | Inside a known event window (`new_year_YYYY`, `haze_sep_2026`) | text or empty | Label (never a feature: events can't be known ahead) |
 | `pm25_interpolated` | `pm25` was filled by interpolation (gap ≤ 3 h) | 0 / 1 | Label |
 
-### Derived features (Part 4.3) — all use only current or past hours
+### Derived features (Part 4.4) — all use only current or past hours
 
 | Attribute | Description | Unit | Role |
 |---|---|---|---|
@@ -130,6 +131,16 @@ One row per hour. Built from Table 4 (spine) ← left join Table 1 (cleaned) ←
 | `target_72h` | `aqi_category` 72 hours later | same | **Target** |
 
 Breakpoints: DENR DAO 2020-14, PM2.5 24-hour average. DENR's official name for "Unhealthy" is *Unhealthy for Sensitive Groups*.
+The target scheme (six classes, three or two) is still to be decided by the group; see notebook Part 5 and decision 29.
+
+### Modeling format columns (Part 4.6) — `model_ready_hourly.csv` only
+
+| Attribute | Description | Values | Role |
+|---|---|---|---|
+| `split` | Which set the row belongs to. `gap` = the 72 hours before the cutoff, used for neither set, so no training target falls in the test period | `train`, `gap`, `test` | Split |
+| `period_morning_rush`, `period_midday`, `period_evening_rush`, `period_night` | `day_period` as 0/1 columns (one-hot) | 0 / 1 | Feature |
+| `season_dry`, `season_wet` | `season` as 0/1 columns | 0 / 1 | Feature |
+| `aqi_category_code`, `target_24h_code`, `target_48h_code`, `target_72h_code` | The category as a number | Good = 0, Fair = 1, Unhealthy = 2, Very Unhealthy = 3, Acutely Unhealthy = 4, Emergency = 5 | Target (numeric form) |
 
 ---
 
@@ -138,7 +149,8 @@ Breakpoints: DENR DAO 2020-14, PM2.5 24-hour average. DENR's official name for "
 | File | Contents |
 |---|---|
 | `data_quality_scorecard.csv` | One row per data-quality check: dimension, table, check, result, OK/FLAG |
-| `run_metadata.json` | Retrieval date of each table, chosen station and sensor, neighbor station, Open-Meteo grid point |
+| `run_metadata.json` | Retrieval date of each table, chosen station and sensor, comparison station (and whether it is reference-grade), Open-Meteo grid point |
+| `model_features.json` | The exact model input columns, target columns, target codes, constant columns left out, split cutoff and gap length — read by the modeling notebook |
 
 ---
 
