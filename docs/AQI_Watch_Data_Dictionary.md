@@ -125,13 +125,15 @@ One row per hour. Built from Table 4 (spine) ← left join Table 1 (cleaned) ←
 
 | Attribute | Description | Values | Role |
 |---|---|---|---|
-| `aqi_category` | DENR category of `pm25_24h` at this hour | Good (≤ 25), Fair (25.1–35), Unhealthy (35.1–45), Very Unhealthy (45.1–55), Acutely Unhealthy (55.1–90), Emergency (> 90) µg/m³ | Basis of targets |
-| `target_24h` | `aqi_category` 24 hours later | same 6 categories | **Target** |
-| `target_48h` | `aqi_category` 48 hours later | same | **Target** |
-| `target_72h` | `aqi_category` 72 hours later | same | **Target** |
+| `aqi_category` | DENR category of `pm25_24h` at this hour (six classes) | Good (≤ 25), Fair (25.1–35), Unhealthy (35.1–45), Very Unhealthy (45.1–55), Acutely Unhealthy (55.1–90), Emergency (> 90) µg/m³ | Description |
+| `risk_class` | The three model classes, from the same 24-h average and DENR breakpoints (decision 29) | Good (≤ 25), Fair (25.1–35), Unhealthy or worse (> 35) µg/m³ | Basis of targets |
+| `target_24h` | `risk_class` 24 hours later | same 3 classes | **Target** |
+| `target_48h` | `risk_class` 48 hours later | same | **Target** |
+| `target_72h` | `risk_class` 72 hours later | same | **Target** |
+| `target_24h_denr6`, `target_48h_denr6`, `target_72h_denr6` | `aqi_category` 24 / 48 / 72 hours later (six classes) | 6 DENR classes | Description only |
 
 Breakpoints: DENR DAO 2020-14, PM2.5 24-hour average. DENR's official name for "Unhealthy" is *Unhealthy for Sensitive Groups*.
-The target scheme (six classes, three or two) is still to be decided by the group; see notebook Part 5 and decision 29.
+The model predicts three classes (decision 29): the top four DENR classes are merged because they occur in only four episodes and Emergency never occurs.
 
 ### Modeling format columns (Part 4.6) — `model_ready_hourly.csv` only
 
@@ -140,7 +142,8 @@ The target scheme (six classes, three or two) is still to be decided by the grou
 | `split` | Which set the row belongs to. `gap` = the 72 hours before the cutoff, used for neither set, so no training target falls in the test period | `train`, `gap`, `test` | Split |
 | `period_morning_rush`, `period_midday`, `period_evening_rush`, `period_night` | `day_period` as 0/1 columns (one-hot) | 0 / 1 | Feature |
 | `season_dry`, `season_wet` | `season` as 0/1 columns | 0 / 1 | Feature |
-| `aqi_category_code`, `target_24h_code`, `target_48h_code`, `target_72h_code` | The category as a number | Good = 0, Fair = 1, Unhealthy = 2, Very Unhealthy = 3, Acutely Unhealthy = 4, Emergency = 5 | Target (numeric form) |
+| `risk_class_code`, `target_24h_code`, `target_48h_code`, `target_72h_code` | The three-class value as a number | Good = 0, Fair = 1, Unhealthy or worse = 2 | Target (numeric form) |
+| `aqi_category_code` | The six-class DENR category as a number | Good = 0 … Emergency = 5 | Description |
 
 ---
 
