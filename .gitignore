@@ -7,6 +7,7 @@ run_metadata.json
 # Notebook / Python clutter
 .ipynb_checkpoints/
 __pycache__/
+.venv/
 .DS_Store
 
 # Never commit API keys
