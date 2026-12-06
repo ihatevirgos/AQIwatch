@@ -8,6 +8,8 @@ run_metadata.json
 .ipynb_checkpoints/
 __pycache__/
 .DS_Store
+cache/
 
 # Never commit API keys
 .env
+.venv/
