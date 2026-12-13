@@ -1,10 +1,10 @@
 # AQI Watch
 
-**A 72-hour Air Quality Risk Levels Classifier in Ortigas Using Historical PM2.5, Weather (Temperature, Humidity, Wind speed, and Rainfall), Time-of-Day, and Urban Environmental Factors**
+**PM2.5 risk forecasts and an experimental 24-hour warning for Ortigas, Mandaluyong City**
 
-Predicts the DENR air quality risk category (Good, Fair, Unhealthy, Very Unhealthy, Acutely Unhealthy, Emergency) for the Ortigas monitoring station in Mandaluyong City, 24, 48 and 72 hours ahead.
+The historical replay displays Logistic Regression forecasts for 24, 48 and 72 hours ahead. Decision Tree is the other primary classifier. Persistence assumes the current category continues. The separate warning requires at least two unhealthy votes from Linear SVM, Nearest Centroid and LightGBM.
 
-Study period: 14 Aug 2024 – 23 Nov 2026, hourly (19,968 hours).
+The original six DENR categories are retained for description. The modeled target is the trailing 24-hour PM2.5 average at the target hour, using at least 18 usable hours. The three classes are Good (≤25 µg/m³), Fair (>25 through 35) and Unhealthy or worse (>35). Each forecast describes one target hour. The application displays saved predictions and has no live station feed.
 
 ## Data sources
 
@@ -17,29 +17,28 @@ Study period: 14 Aug 2024 – 23 Nov 2026, hourly (19,968 hours).
 
 Risk categories use the DENR PM2.5 breakpoints (DAO 2020-14, 24-hour average).
 
-## Repository layout
+OpenStreetMap counts describe the site. They are constant at one station and were excluded from the 23 inputs.
 
-```
-notebooks/
-  AQI_Watch_Ortigas_EDA_Merge.ipynb   Data retrieval, data-quality EDA, outliers, merge, split and format (CRISP-DM: Data Understanding & Preparation)
-  Interpolation_Check.ipynb           Stand-alone test of the gap-filling rule against real observations (evidence for decision 24; changes no data)
-docs/
-  AQI_Watch_Data_Dictionary.md        Every table and column, with its role
-  AQI_Watch_Documentation_Guide.md    How the group adds documentation
-```
+## Reproduce the December 2026 snapshot
 
-Data files are **not** stored here. The notebook saves them to the shared Google Drive folder `AQI_Watch/data`.
+Use Google Colab. Add the shared AQI_Watch folder as a shortcut under My Drive. Keep station data and generated outputs in Drive. The dataset spans 14 August 2024 through 23 November 2026. The calendar contains 19,968 hours. Of 10,834 eligible issue hours, 8,634 were used for training, 33 were excluded by the 72-hour gap, and 2,167 formed the test set.
 
-## Running the notebook
+1. **Preparation.** Use the existing data/model_ready_hourly.csv, data/model_features.json and data/merged_hourly_full.csv. To reproduce preparation from saved inputs, use AQI_Watch_Ortigas_EDA_Merge.ipynb with USE_SAVED_TABLES = True. Only fresh retrieval requires an OpenAQ key. Interpolation_Check.ipynb audits short gaps.
+2. **Primary evaluation.** Run notebooks/AQI_Watch_Evaluation.ipynb. It includes the persistence and training steps from AQI_Watch_Modeling.ipynb and AQI_Watch_Model_Training.ipynb. It exports evaluation tables, replay_forecasts.csv and feature_rankings.csv under evaluation/.
+3. **Third voter.** Run notebooks/AQI_Watch_Boosting_RBF.ipynb to generate four_models/four_models_predictions.csv. Keep this hourly file for the next step.
+4. **Warnings.** Run notebooks/AQI_Watch_Ensemble_Binary.ipynb to generate the metrics, predictions and episode tables in ensemble_binary/. The notebook fits Linear SVM and Nearest Centroid and joins LightGBM predictions by period, horizon and timestamp.
+5. **Offline demo.** Download the current data/model_ready_hourly.csv, evaluation/replay_forecasts.csv and ensemble_binary/alert_predictions.csv to their corresponding folders under AQI_Watch on your computer. Run `python app/build_demo.py "PATH_TO_AQI_Watch"` from the repository root with Python 3.10+. Open the resulting AQI-Watch.html in a browser. The builder verifies the presentation snapshot before creating the replay. For different data, review the dates, checks and fixed results in the template first.
 
-1. Open it in Colab: *File → Open notebook → GitHub*, paste this repo's URL, pick the notebook.
-2. Add a shortcut to the shared `AQI_Watch` Drive folder in your *My Drive* (see the Documentation Guide, section 2).
-3. Only the person retrieving data needs an OpenAQ key (Colab 🔑 Secrets → `OPENAQ_API_KEY`). Everyone else sets `USE_SAVED_TABLES = True`.
-4. *Runtime → Run all*.
+## Additional experiments
 
-## Working with this repo
+- AQI_Watch_Alternative_Models.ipynb and AQI_Watch_Five_More_Models.ipynb document the additional classifier comparisons. They can run independently on the prepared inputs.
+- AQI_Watch_Episode_Replay.ipynb evaluates earlier weekly splits. See docs/AQI_Watch_Episode_Check.md for the distinction between measured votes and possible outcomes.
+- See docs/AQI_Watch_Experiment_Log.md for the vote, binary experiments and metric definitions. The data dictionary and documentation guide are in docs/.
 
-- Save changes back with *File → Save a copy in GitHub* and a short commit message saying what changed.
-- Clear outputs before saving (*Edit → Clear all outputs*) to keep the file small and the history readable.
-- Tell the group before editing the notebook; two people saving the same notebook will overwrite each other.
-- Never commit API keys or data files (`.gitignore` blocks the usual ones).
+## Interpreting results
+
+At 24 hours, Logistic Regression had 94.46% accuracy and missed all 12 unhealthy targets. The separate ensemble flagged all 12 and produced 15 false-alert hours. These 12 targets belonged to one episode. The ensemble detected 21 of 45 unhealthy validation targets and generated 250 false-alert hours. Zero unhealthy targets at 48 and 72 hours make recall undefined. The ensemble was chosen after examining the test event. Its performance on future episodes is unknown.
+
+## Team workflow
+
+Coordinate shared notebook edits, clear outputs before committing, and document changes to the experiment. Keep credentials, raw data, exported CSVs and the generated HTML containing station records outside Git.
