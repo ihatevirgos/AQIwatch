@@ -436,31 +436,6 @@ def inject_theme_css() -> None:
             color: {MUTED};
         }}
 
-        /* Tabs */
-        .stTabs [data-baseweb="tab-list"] {{
-            gap: 8px;
-            background: rgba(255, 255, 255, 0.85);
-            padding: 5px;
-            border-radius: 13px;
-            border: 1px solid {BORDER};
-            width: fit-content;
-            margin: 0 auto 16px auto;
-        }}
-        .stTabs [data-baseweb="tab"] {{
-            border-radius: 9px;
-            padding: 7px 18px;
-            font-family: 'Space Grotesk', sans-serif;
-            font-weight: 600;
-            color: {MUTED};
-        }}
-        .stTabs [aria-selected="true"] {{
-            background: linear-gradient(90deg, {NAVY}, {STEEL}) !important;
-            color: #FFFFFF !important;
-        }}
-        .stTabs [data-baseweb="tab-highlight"] {{
-            display: none;
-        }}
-
         /* KPI cards */
         .kpi-grid {{
             display: grid;
@@ -512,30 +487,36 @@ def inject_theme_css() -> None:
             margin-bottom: 12px;
         }}
         .hm-header {{
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            flex-wrap: wrap;
-            gap: 16px;
-            margin-bottom: 22px;
+            margin-bottom: 18px;
         }}
         .hm-title {{
-            font-family: 'Space Grotesk', sans-serif;
-            font-size: 21px;
-            font-weight: 700;
-            color: {NAVY};
-            margin: 0;
-            line-height: 1.2;
+            font-family: 'Space Grotesk', sans-serif !important;
+            font-size: 22px !important;
+            font-weight: 700 !important;
+            color: {NAVY} !important;
+            margin: 0 0 6px 0 !important;
+            padding: 0 !important;
+            line-height: 1.2 !important;
+        }}
+        .hm-subrow {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 20px;
         }}
         .hm-subtitle {{
             font-size: 13px;
             color: {MUTED};
-            margin-top: 4px;
+            margin: 0;
+            flex: 1 1 auto;
+            min-width: 0;
         }}
         .cbar-wrap {{
-            min-width: 270px;
+            flex: 0 0 300px;
+            min-width: 240px;
             max-width: 340px;
-            flex: 0 1 320px;
+            padding: 0 10px;
+            box-sizing: border-box;
         }}
         .cbar-title {{
             font-size: 12px;
@@ -576,8 +557,9 @@ def inject_theme_css() -> None:
             display: flex;
             flex-wrap: wrap;
             align-items: center;
+            justify-content: flex-end;
             gap: 12px;
-            padding-top: 4px;
+            padding-top: 2px;
         }}
         .dleg-item {{
             display: inline-flex;
@@ -765,6 +747,25 @@ def inject_theme_css() -> None:
             color: #CBD5E1;
             font-size: 11px;
         }}
+        .hm-tip-note {{
+            color: #93C5FD;
+            font-size: 10.5px;
+            margin-top: 4px;
+            font-style: italic;
+        }}
+        .hm-tip-sep {{
+            border-top: 1px dashed rgba(148, 163, 184, 0.32);
+            margin: 6px 0 4px 0;
+            padding-top: 4px;
+        }}
+        .hm-tip-kicker {{
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+            color: #7DD3FC;
+            margin-bottom: 2px;
+        }}
         .hm-cell-pad {{
             width: 100%;
             aspect-ratio: 1 / 1;
@@ -909,25 +910,6 @@ def inject_theme_css() -> None:
         .hour-cell:hover .hm-tip.tip-r {{
             transform: translateX(0) translateY(0);
         }}
-        .info-card {{
-            background: #FFFFFF;
-            border: 1px solid {BORDER};
-            border-radius: 16px;
-            padding: 16px 20px;
-            margin-bottom: 12px;
-            box-shadow: 0 4px 14px rgba(8, 32, 71, 0.04);
-        }}
-        .info-card h4 {{
-            font-family: 'Space Grotesk', sans-serif;
-            color: {NAVY};
-            margin: 0 0 6px 0;
-            font-size: 15px;
-        }}
-        .info-card p, .info-card li {{
-            color: {MUTED};
-            font-size: 13px;
-            line-height: 1.52;
-        }}
         .stDownloadButton > button {{
             background: linear-gradient(90deg, {STEEL}, {ELECTRIC});
             color: #FFFFFF;
@@ -944,6 +926,8 @@ def inject_theme_css() -> None:
             box-shadow: 0 4px 14px rgba(8, 32, 71, 0.04);
         }}
         @media (max-width: 780px) {{
+            .hm-subrow {{ flex-wrap: wrap; align-items: flex-start; }}
+            .cbar-wrap {{ flex: 1 1 100%; }}
             .hour-strip {{ grid-template-columns: repeat(12, minmax(0, 1fr)); }}
             .outlook-grid {{ grid-template-columns: 1fr; }}
         }}
@@ -1271,6 +1255,37 @@ def _pick_daily_code(values: pd.Series, rule: str) -> float:
     return float(counts[counts == top_count].index.max())
 
 
+SHORT_TIPS: dict[str, str] = {
+    "Good": "Safe for routine outdoor activities.",
+    "Fair": "Sensitive groups should pace outdoor exertion.",
+    "Unhealthy or worse": "Limit prolonged outdoor exposure.",
+    "24h ensemble warning": "Early watch: plan for possible poor air.",
+    "Warning flagged": "Early watch: plan for possible poor air.",
+    "No warning": "No warning watch active.",
+    "No data": "No data available.",
+}
+
+
+def _format_share_pct(good: int, fair: int, unh: int) -> str:
+    """Format hourly counts as rounded percentages of the day (non-zero classes only)."""
+    total = good + fair + unh
+    if total <= 0:
+        return ""
+    raw = [
+        ("Good", good * 100.0 / total),
+        ("Fair", fair * 100.0 / total),
+        ("Unhealthy+", unh * 100.0 / total),
+    ]
+    present = [(lbl, val) for lbl, val in raw if val > 0]
+    floored = [(lbl, int(val), val - int(val)) for lbl, val in present]
+    rem = 100 - sum(v for _, v, _ in floored)
+    order = sorted(range(len(floored)), key=lambda i: floored[i][2], reverse=True)
+    counts = {lbl: v for lbl, v, _ in floored}
+    for i in order[:rem]:
+        counts[floored[i][0]] += 1
+    return " &middot; ".join(f"{lbl} {counts[lbl]}%" for lbl, _ in present)
+
+
 def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.DataFrame:
     rows = []
     has_warnings = hourly_df["warning_flag"].notna().any()
@@ -1335,15 +1350,86 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
         if has_warnings and grp["warning_flag"].notna().any():
             tip_parts.append(f"24h warnings (>= 2/3 votes): {warn_hours}h")
 
-        detail_lines = []
+        cov_pct = min(100, round(n_hours / 24.0 * 100))
+        warn_scored = int(grp["warning_flag"].notna().sum()) if has_warnings else 0
+        warn_pct = round(warn_hours / warn_scored * 100) if warn_scored > 0 else 0
+
+        today_manila = pd.Timestamp.now(tz=LOCAL_TZ).date()
+        is_past = day < today_manila
+        pred_prefix = "Predicted" if is_past else "Forecast"
+        pred_share = _format_share_pct(pred_good, pred_fair, pred_unh)
+        pred_single = (pred_good > 0) + (pred_fair > 0) + (pred_unh > 0) == 1
+
+        # Public-friendly headline & lines (class + share of day in %, no internal model jargon)
+        tip_status = label
+        pub_lines = []
         if pd.notna(pm_mean):
-            detail_lines.append(f"PM2.5 24h: <b>{pm_mean:.1f}</b> avg, <b>{pm_max:.1f}</b> max ug/m3")
+            pub_lines.append(f"PM2.5: <b>{pm_mean:.1f}</b> avg &middot; <b>{pm_max:.1f}</b> peak ug/m3")
+
+        if layer in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)"):
+            valid_vals = grp["pm25_24h"].dropna()
+            if not valid_vals.empty:
+                dg = int((valid_vals <= 25.0).sum())
+                df_c = int(((valid_vals > 25.0) & (valid_vals <= 35.0)).sum())
+                du = int((valid_vals > 35.0).sum())
+                act_share = _format_share_pct(dg, df_c, du)
+                if (dg > 0) + (df_c > 0) + (du > 0) == 1:
+                    tip_status = f"Actual {act_share}"
+                else:
+                    tip_status = f"Actual {label}"
+                    pub_lines.append(f"Actual: {act_share}")
+            if pred_share:
+                pub_lines.append(f"{pred_prefix}: {pred_share}")
+        elif layer == "24h warning ensemble":
+            if warn_scored > 0:
+                if warn_hours > 0:
+                    tip_status = f"{pred_prefix} Warning {warn_pct}%"
+                else:
+                    tip_status = f"{pred_prefix} Clear 100%"
+        elif layer == "Observed target (actual)":
+            share_txt = _format_share_pct(act_good, act_fair, act_unh)
+            if (act_good > 0) + (act_fair > 0) + (act_unh > 0) == 1:
+                tip_status = f"Actual {share_txt}"
+            elif share_txt:
+                tip_status = f"Actual {label}"
+                pub_lines.append(f"Actual: {share_txt}")
+        else:
+            if layer == "Combined (LR + 24h warning)" and warn_hours > 0 and (pd.isna(pred_code) or int(pred_code) < 2):
+                tip_status = f"{pred_prefix} Warning {warn_pct}%"
+                if pred_share:
+                    pub_lines.append(f"{pred_prefix}: {pred_share}")
+            elif pred_single and pred_share:
+                tip_status = f"{pred_prefix} {pred_share}"
+            else:
+                tip_status = f"{pred_prefix} {label}"
+                if pred_share:
+                    pub_lines.append(f"{pred_prefix}: {pred_share}")
+                if layer == "Combined (LR + 24h warning)" and warn_hours > 0:
+                    pub_lines.append(f"Early warning: <b>{warn_pct}%</b> of day")
+
+        if n_hours < 24:
+            pub_lines.append(f"Data coverage: {cov_pct}% of day")
+
+        short_note = SHORT_TIPS.get(label, "")
+        pub_html = "".join(f'<div class="hm-tip-line">{ln}</div>' for ln in pub_lines)
+        if short_note:
+            pub_html += f'<div class="hm-tip-note">{html.escape(short_note)}</div>'
+
+        # Technical evaluation lines (shown only when sidebar toggle is enabled)
+        eval_lines = [f"Coverage: {n_hours}/24h ({cov_pct}%)"]
         if pred_good + pred_fair + pred_unh > 0:
-            detail_lines.append(f"LR: {pred_good}h Good &middot; {pred_fair}h Fair &middot; {pred_unh}h Unhealthy+")
+            eval_lines.append(f"LR: {pred_good}h Good &middot; {pred_fair}h Fair &middot; {pred_unh}h Unhealthy+")
         if act_good + act_fair + act_unh > 0:
-            detail_lines.append(f"Actual: {act_good}h Good &middot; {act_fair}h Fair &middot; {act_unh}h Unhealthy+")
-        if has_warnings and grp["warning_flag"].notna().any():
-            detail_lines.append(f"24h warnings (&ge;2/3): <b>{warn_hours}h</b>")
+            eval_lines.append(f"Actual: {act_good}h Good &middot; {act_fair}h Fair &middot; {act_unh}h Unhealthy+")
+        if warn_scored > 0:
+            eval_lines.append(f"24h warnings (&ge;2/3): <b>{warn_hours}h</b> ({warn_pct}%)")
+
+        eval_html = (
+            '<div class="hm-tip-sep">'
+            '<div class="hm-tip-kicker">Evaluation details</div>'
+            + "".join(f'<div class="hm-tip-line">{ln}</div>' for ln in eval_lines)
+            + "</div>"
+        )
 
         rows.append({
             "cal_date": day,
@@ -1351,16 +1437,20 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
             "metric_val": metric_val,
             "label": label,
             "n_hours": n_hours,
+            "cov_pct": cov_pct,
             "pred_good": pred_good,
             "pred_fair": pred_fair,
             "pred_unh": pred_unh,
             "act_unh": act_unh,
             "warn_hours": warn_hours,
+            "warn_pct": warn_pct,
             "pm_mean": pm_mean,
             "pm_max": pm_max,
             "tooltip": " &#10;".join(html.escape(p) for p in tip_parts),
             "tip_date": day.strftime("%a, %b %d, %Y"),
-            "tip_lines": "".join(f'<div class="hm-tip-line">{ln}</div>' for ln in detail_lines),
+            "tip_status": tip_status,
+            "tip_public": pub_html,
+            "tip_eval": eval_html,
         })
 
     return pd.DataFrame(rows)
@@ -1390,6 +1480,7 @@ def render_yearly_heatmap_card(
     palette_name: str,
     horizon: int,
     is_demo: bool,
+    show_eval: bool = False,
 ) -> None:
     """Render stacked Mon-Sun yearly strip heatmaps with a top-right legend bar."""
     is_continuous = layer in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)")
@@ -1423,11 +1514,17 @@ def render_yearly_heatmap_card(
             f'</div>'
         )
     else:
-        title_txt = f"AQI Watch: {html.escape(layer)} Heatmap ({year_span})"
-        sub_txt = (
-            f"{horizon}-hour forecast horizon &middot; "
-            f"Ortigas, Mandaluyong City &middot; DENR DAO No. 2020-14 Classes"
-        )
+        title_txt = f"AQI Watch: Ortigas Station Predicted Risk Heatmap ({year_span})"
+        if layer == "24h warning ensemble":
+            sub_txt = (
+                f"{horizon}-hour early warning ensemble &middot; "
+                f"Ortigas, Mandaluyong City &middot; &ge;2 of 3 models voting unhealthy"
+            )
+        else:
+            sub_txt = (
+                f"{horizon}-hour forecast horizon &middot; "
+                f"Ortigas, Mandaluyong City &middot; DENR DAO No. 2020-14 Classes"
+            )
         dpal = active_discrete_palette(layer, palette_name)
         items = "".join(
             f'<span class="dleg-item">'
@@ -1504,9 +1601,10 @@ def render_yearly_heatmap_card(
                         f'<div class="hm-tip-date">{html.escape(info["tip_date"])}</div>'
                         f'<div class="hm-tip-status">'
                         f'<span class="hm-tip-dot" style="background:{bg};"></span>'
-                        f'{html.escape(info["label"])} ({info["n_hours"]}h)'
+                        f'{info["tip_status"]}'
                         f'</div>'
-                        f'{info["tip_lines"]}'
+                        f'{info["tip_public"]}'
+                        f'{info["tip_eval"] if show_eval else ""}'
                         f'</div></div>'
                     )
             day_rows.append(
@@ -1528,11 +1626,11 @@ def render_yearly_heatmap_card(
         f"""
         <div class="hm-card">
             <div class="hm-header">
-                <div>
-                    <h2 class="hm-title">{title_txt}</h2>
+                <h2 class="hm-title">{title_txt}</h2>
+                <div class="hm-subrow">
                     <div class="hm-subtitle">{sub_txt}</div>
+                    {legend_html}
                 </div>
-                {legend_html}
             </div>
             <div class="hm-scroll">{"".join(year_blocks)}</div>
             <div class="hm-footnote">{foot}</div>
@@ -1607,6 +1705,7 @@ def render_hourly_capsules(
     date_basis: str,
     layer: str,
     palette_name: str,
+    show_eval: bool = False,
 ) -> None:
     is_continuous = layer in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)")
     dpal = None if is_continuous else active_discrete_palette(layer, palette_name)
@@ -1639,31 +1738,42 @@ def render_hourly_capsules(
                     code = int(row["actual_code"]) + 1 if pd.notna(row["actual_code"]) else 0
                 _, bg, fg = dpal[code]  # type: ignore[index]
 
-            parts = [
-                f"{hr:02d}:00",
-                f"Issued {row['issue_ts'].strftime('%Y-%m-%d %H:%M')}",
-                f"Target {row['target_ts'].strftime('%Y-%m-%d %H:%M')}",
-            ]
+            if is_continuous:
+                hr_status = _pm25_to_class(row["pm25_24h"]) if pd.notna(row["pm25_24h"]) else "No data"
+            elif layer == "Observed target (actual)":
+                hr_status = str(row["actual_class"]) if pd.notna(row["actual_class"]) else "No data"
+            elif layer == "24h warning ensemble":
+                hr_status = ("Warning flagged" if row["warning_flag"] == 1 else "No warning") if pd.notna(row["warning_flag"]) else "No data"
+            elif layer == "Combined (LR + 24h warning)" and row["warning_flag"] == 1 and (pd.isna(row["pred_code"]) or int(row["pred_code"]) < 2):
+                hr_status = "24h ensemble warning"
+            else:
+                hr_status = str(row["pred_class"]) if pd.notna(row["pred_class"]) else "No data"
+
+            parts = [f"Status: {hr_status}"]
             if pd.notna(row["pm25_24h"]):
-                parts.append(f"PM2.5 24h: {row['pm25_24h']:.2f} ug/m3")
-            if pd.notna(row["pred_class"]):
-                parts.append(f"LR: {row['pred_class']}")
-            if pd.notna(row["actual_class"]):
-                parts.append(f"Actual: {row['actual_class']}")
-            if pd.notna(row["warning_flag"]):
-                parts.append(f"Votes: {int(row['vote_sum'])}/3")
+                parts.append(f"24h PM2.5: {row['pm25_24h']:.1f} ug/m3")
+            if show_eval:
+                parts.append(f"Issued: {row['issue_ts'].strftime('%Y-%m-%d %H:%M')}")
+                parts.append(f"Target: {row['target_ts'].strftime('%Y-%m-%d %H:%M')}")
+                if pd.notna(row["pred_class"]):
+                    parts.append(f"LR: {row['pred_class']}")
+                if pd.notna(row["actual_class"]):
+                    parts.append(f"Actual: {row['actual_class']}")
+                if pd.notna(row["warning_flag"]):
+                    parts.append(f"Votes: {int(row['vote_sum'])}/3")
             tip = " | ".join(parts)
 
+        hr_12 = "12 AM" if hr == 0 else ("12 PM" if hr == 12 else (f"{hr} AM" if hr < 12 else f"{hr - 12} PM"))
         h_pos = " tip-l" if hr < 4 else (" tip-r" if hr > 19 else "")
         h_body = "".join(
             f'<div class="hm-tip-line">{html.escape(seg)}</div>'
-            for seg in tip.split(" | ")[1:]
-        ) if " | " in tip else '<div class="hm-tip-line">No data</div>'
+            for seg in tip.split(" | ")
+        ) if row is not None else '<div class="hm-tip-line">No data</div>'
         cells.append(
             f'<div class="hour-cell">'
             f'<div class="hour-box" style="background:{bg};color:{fg};">{hr:02d}</div>'
             f'<div class="hm-tip{h_pos}">'
-            f'<div class="hm-tip-date">{hr:02d}:00 (Manila)</div>'
+            f'<div class="hm-tip-date">{hr:02d}:00 ({hr_12})</div>'
             f'{h_body}'
             f'</div></div>'
         )
@@ -1709,96 +1819,6 @@ def build_pm25_trend(day_df: pd.DataFrame, date_basis: str) -> go.Figure | None:
         hoverlabel=dict(bgcolor=NAVY_DEEP, font_color="#FFFFFF"),
     )
     return fig
-
-
-def render_study_overview() -> None:
-    render_kpis([
-        ("Study Window", "19,968 h", "14 Aug 2024 to 23 Nov 2026"),
-        ("PM2.5 Completeness", "73.8%", "Weather archive 100% complete"),
-        ("Reference Correlation", "r = 0.61", "vs. US Embassy Manila (8.75 km)"),
-        ("Sensor Mean Bias", "-11.8 ug/m3", "Lower than reference monitor"),
-    ])
-
-    col_a, col_b = st.columns(2)
-    with col_a:
-        _html_block(
-            """
-            <div class="info-card">
-                <h4>Study Purpose &amp; CRISP-DM Design</h4>
-                <p>
-                    AQI Watch classifies trailing 24-hour PM2.5 risk levels 24, 48, and 72 hours ahead
-                    at the Ortigas monitoring station in Mandaluyong City (OpenAQ location 3015285).
-                    Two primary interpretable classifiers, Decision Tree and Logistic Regression, are
-                    trained on 10,834 eligible issue hours split chronologically into 8,634 training
-                    hours (80%), a 33-hour exclusion gap (72 hours between splits), and 2,167 test
-                    hours (20%).
-                </p>
-            </div>
-            """
-        )
-    with col_b:
-        _html_block(
-            """
-            <div class="info-card">
-                <h4>Exploratory Highlights &amp; Experimental Warning</h4>
-                <ul>
-                    <li>Diurnal cycle peaks at <strong>08:00</strong> and dips lowest at <strong>16:00</strong>; stronger wind and rain reduce PM2.5.</li>
-                    <li>About <strong>95%</strong> of hours are Good with zero Emergency hours; major spikes match New Year fireworks and the September 1, 2026 haze.</li>
-                    <li>An exploratory 24-hour majority-vote ensemble (Linear SVM, Nearest centroid, LightGBM) flags hours when at least 2 of 3 models vote unhealthy.</li>
-                </ul>
-            </div>
-            """
-        )
-
-    st.markdown("#### Table 1. Data Sources Used in the Study")
-    t1 = pd.DataFrame([
-        ("OpenAQ API v3 (Ortigas, #3015285)", "PM2.5 concentration (ug/m3), Clarity low-cost sensor", "Hourly; 14 Aug 2024 to 23 Nov 2026"),
-        ("Open-Meteo historical archive", "Temperature, humidity, wind speed/direction, rainfall", "Hourly; ~10 km model grid"),
-        ("OpenStreetMap", "Roads, industrial areas, fuel stations, bus stops (1 km)", "Static site context (excluded from 23 inputs)"),
-        ("DENR DAO No. 2020-14", "PM2.5 breakpoints for six risk categories", "Applied to trailing 24-hour averages"),
-    ], columns=["Source", "Data provided", "Resolution and coverage"])
-    st.dataframe(t1, **stretch_kwargs(), hide_index=True)
-
-    c_left, c_right = st.columns(2)
-    with c_left:
-        st.markdown("#### Table 2. DENR Breakpoints & Model Classes")
-        t2 = pd.DataFrame([
-            ("0 to 25", "Good", "Good"),
-            ("25.1 to 35", "Fair", "Fair"),
-            ("35.1 to 45", "Unhealthy", "Unhealthy or worse"),
-            ("45.1 to 55", "Very Unhealthy", "Unhealthy or worse"),
-            ("55.1 to 90", "Acutely Unhealthy", "Unhealthy or worse"),
-            ("Above 90", "Emergency", "Unhealthy or worse"),
-        ], columns=["24-hour PM2.5 (ug/m3)", "DENR category", "Model class"])
-        st.dataframe(t2, **stretch_kwargs(), hide_index=True)
-
-    with c_right:
-        st.markdown("#### Table 3. Chronological Split Class Counts")
-        t3 = pd.DataFrame([
-            ("24 hours", "Training", 8175, 362, 97),
-            ("24 hours", "Test", 2058, 97, 12),
-            ("48 hours", "Training", 8190, 365, 79),
-            ("48 hours", "Test", 2071, 96, 0),
-            ("72 hours", "Training", 8229, 352, 53),
-            ("72 hours", "Test", 2052, 115, 0),
-        ], columns=["Horizon", "Set", "Good", "Fair", "Unhealthy+"])
-        st.dataframe(t3, **stretch_kwargs(), hide_index=True)
-
-    _html_block(
-        """
-        <div class="info-card">
-            <h4>Scope, Ethics &amp; Limitations</h4>
-            <p>
-                This application is an academic prototype using publicly available secondary data with
-                no personal information. Predictions apply only to the Ortigas station and are not
-                generalized to other parts of Mandaluyong or Metro Manila. Because the low-cost sensor
-                reads lower than the reference monitor and morning rush hours have the most missing
-                data, risk may be underestimated. This tool supports rather than replaces official
-                DENR-EMB advisories.
-            </p>
-        </div>
-        """
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1890,197 +1910,204 @@ def main() -> None:
     replay_df, ready_df, alerts_df, is_demo = load_inputs_from_sidebar()
     render_hero(is_demo=is_demo)
 
-    tab_map, tab_about = st.tabs(["Calendar Heatmap", "Study & Data Overview"])
+    if replay_df is None and ready_df is None and alerts_df is None:
+        st.info("Select Demo placeholder data, Local folder, or Upload files in the sidebar to begin.")
+        return
 
-    with tab_about:
-        render_study_overview()
+    st.sidebar.divider()
+    st.sidebar.header("Heatmap Controls")
 
-    with tab_map:
-        if replay_df is None and ready_df is None and alerts_df is None:
-            st.info("Select Demo placeholder data, Local folder, or Upload files in the sidebar to begin.")
-            return
+    layer_options = []
+    if replay_df is not None or alerts_df is not None:
+        layer_options.append("Predicted Risk")
+    if ready_df is not None:
+        layer_options.append("Actual PM2.5")
 
-        st.sidebar.divider()
-        st.sidebar.header("Heatmap Controls")
+    display_choice = st.sidebar.selectbox("Display layer", layer_options, index=0)
+    is_pm_layer = display_choice == "Actual PM2.5"
 
-        layer_options = []
-        if ready_df is not None:
-            layer_options.extend(["Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)"])
-        if alerts_df is not None and replay_df is not None:
-            layer_options.append("Combined (LR + 24h warning)")
-        if replay_df is not None:
-            layer_options.append("Logistic Regression (3-class)")
-        if alerts_df is not None:
-            layer_options.append("24h warning ensemble")
-        if ready_df is not None:
-            layer_options.append("Observed target (actual)")
+    horizon = st.sidebar.selectbox(
+        "Forecast horizon",
+        HORIZONS,
+        format_func=lambda h: f"{h} hours ahead",
+        disabled=is_pm_layer,
+    )
 
-        layer_key = st.sidebar.selectbox("Display layer", layer_options, index=0)
+    period_filter = st.sidebar.radio(
+        "Period",
+        ["All available", "Test only", "Training / Validation"],
+        index=0,
+    )
 
-        horizon = st.sidebar.selectbox(
-            "Forecast horizon",
-            HORIZONS,
-            format_func=lambda h: f"{h} hours ahead",
-            disabled=(layer_key in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)")),
+    if is_pm_layer:
+        effective_layer = "Daily Mean PM2.5 (ug/m3)"
+    elif not is_demo and period_filter == "Training / Validation" and alerts_df is not None:
+        effective_layer = "24h warning ensemble"
+        st.sidebar.caption(
+            "Logistic Regression forecasts cover the test set only; showing the warning ensemble for Training / Validation."
         )
-        if layer_key == "Combined (LR + 24h warning)" and horizon != 24:
-            st.sidebar.caption("Ensemble warning votes are shown at the 24-hour horizon; displaying Logistic Regression for this horizon.")
-            effective_layer = "Logistic Regression (3-class)"
-        else:
-            effective_layer = layer_key
-
-        period_filter = st.sidebar.radio(
-            "Period",
-            ["All available", "Test only", "Training / Validation"],
-            index=0,
-        )
-
-        palette_name = st.sidebar.radio(
-            "Color scale",
-            ["Blue-to-Red (DENR)", "Blue & white scale", "Classic DENR (Green-Red)"],
-            index=0,
-        )
-
-        is_pm_layer = effective_layer in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)")
-        date_basis = st.sidebar.radio(
-            "Place each record on its",
-            ["Target date", "Issue date"],
-            index=1 if is_pm_layer else 0,
-        )
-
-        agg_rule = st.sidebar.radio(
-            "Daily class rule",
-            ["Worst hour (peak risk)", "Most frequent class (mode)"],
-            index=0,
-            disabled=(is_pm_layer or effective_layer == "24h warning ensemble"),
-        )
-
-        hourly_df = build_hourly_view(
-            replay_df, ready_df, alerts_df, horizon, date_basis, period_filter, is_demo=is_demo
-        )
-        if hourly_df.empty:
-            st.warning("No rows available for the selected filters.")
-            return
-
-        daily_df = aggregate_daily(hourly_df, effective_layer, agg_rule)
-        all_years = sorted({d.year for d in daily_df["cal_date"]})
-        year_choice = st.sidebar.multiselect("Years to show", options=all_years, default=all_years)
-        years_to_show = sorted(year_choice) if year_choice else all_years
-
-        vis_daily = daily_df[daily_df["cal_date"].map(lambda d: d.year in years_to_show)].copy()
-        vis_hourly = hourly_df[hourly_df["cal_date"].map(lambda d: d.year in years_to_show)].copy()
-
-        # KPI summary row
-        if is_pm_layer:
-            valid_pm = vis_daily["metric_val"].dropna()
-            peak_row = vis_daily.loc[valid_pm.idxmax()] if not valid_pm.empty else None
-            render_kpis([
-                ("Days Covered", f"{len(vis_daily):,}", f"{years_to_show[0]}-{years_to_show[-1]}" if len(years_to_show) > 1 else str(years_to_show[0])),
-                ("Average PM2.5", f"{valid_pm.mean():.1f} ug/m3" if not valid_pm.empty else "N/A", "Daily across selection"),
-                ("Peak Day", f"{peak_row['metric_val']:.1f} ug/m3" if peak_row is not None else "N/A", peak_row["cal_date"].strftime("%b %d, %Y") if peak_row is not None else ""),
-                ("Unhealthy+ Days", f"{int((valid_pm > 35.0).sum()):,}", "> 35 ug/m3 DENR threshold"),
-            ])
-        elif effective_layer == "24h warning ensemble":
-            render_kpis([
-                ("Days Covered", f"{len(vis_daily):,}", f"{horizon}h horizon"),
-                ("Scored Hours", f"{len(vis_hourly):,}", period_filter),
-                ("Warning Days", f"{int((vis_daily['z'] == 2).sum()):,}", ">= 2 of 3 voters"),
-                ("Warning Hours", f"{int((vis_hourly['warning_flag'] == 1).sum()):,}", "Experimental watch"),
-            ])
-        else:
-            both = vis_hourly.dropna(subset=["pred_code", "actual_code"])
-            fifth = (
-                ("Hourly Match", f"{(both['pred_code'] == both['actual_code']).mean() * 100:.2f}%", "vs. actual target")
-                if not both.empty
-                else ("Days Covered", f"{len(vis_daily):,}", period_filter)
+    elif replay_df is not None and alerts_df is not None and horizon == 24:
+        effective_layer = "Combined (LR + 24h warning)"
+    elif replay_df is not None:
+        effective_layer = "Logistic Regression (3-class)"
+        if alerts_df is not None and horizon != 24:
+            st.sidebar.caption(
+                "Ensemble warning votes apply to the 24-hour horizon; showing Logistic Regression for this horizon."
             )
-            render_kpis([
-                ("Scored Hours", f"{len(vis_hourly):,}", f"{horizon}h horizon"),
-                ("Good Days", f"{int((vis_daily['z'] == 1).sum()):,}", "0 to 25 ug/m3"),
-                ("Fair Days", f"{int((vis_daily['z'] == 2).sum()):,}", "25.1 to 35 ug/m3"),
-                ("Unhealthy+ / Warn", f"{int(vis_daily['z'].isin([3, 4]).sum()):,}", "> 35 ug/m3 or watch"),
-                fifth,
-            ])
+    else:
+        effective_layer = "24h warning ensemble"
 
-        daily_lookup = {row["cal_date"]: row for row in vis_daily.to_dict(orient="records")}
-        render_yearly_heatmap_card(
-            daily_lookup=daily_lookup,
-            years=years_to_show,
-            layer=effective_layer,
-            palette_name=palette_name,
-            horizon=horizon,
-            is_demo=is_demo,
+    palette_name = st.sidebar.radio(
+        "Color scale",
+        ["Blue-to-Red (DENR)", "Blue & white scale", "Classic DENR (Green-Red)"],
+        index=0,
+    )
+    date_basis = st.sidebar.radio(
+        "Place each record on its",
+        ["Target date", "Issue date"],
+        index=1 if is_pm_layer else 0,
+    )
+
+    agg_rule = st.sidebar.radio(
+        "Daily class rule",
+        ["Worst hour (peak risk)", "Most frequent class (mode)"],
+        index=0,
+        disabled=(is_pm_layer or effective_layer == "24h warning ensemble"),
+    )
+
+    hourly_df = build_hourly_view(
+        replay_df, ready_df, alerts_df, horizon, date_basis, period_filter, is_demo=is_demo
+    )
+    if hourly_df.empty:
+        st.warning("No rows available for the selected filters.")
+        return
+
+    daily_df = aggregate_daily(hourly_df, effective_layer, agg_rule)
+    all_years = sorted({d.year for d in daily_df["cal_date"]})
+    year_choice = st.sidebar.multiselect("Years to show", options=all_years, default=all_years)
+    years_to_show = sorted(year_choice) if year_choice else all_years
+
+    show_eval = st.sidebar.checkbox(
+        "Show technical evaluation details",
+        value=False,
+        help="Adds raw hourly counts, Logistic Regression vs. actual labels, and ensemble votes to hover tooltips.",
+    )
+
+    vis_daily = daily_df[daily_df["cal_date"].map(lambda d: d.year in years_to_show)].copy()
+    vis_hourly = hourly_df[hourly_df["cal_date"].map(lambda d: d.year in years_to_show)].copy()
+
+    # KPI summary row
+    if is_pm_layer:
+        valid_pm = vis_daily["metric_val"].dropna()
+        peak_row = vis_daily.loc[valid_pm.idxmax()] if not valid_pm.empty else None
+        render_kpis([
+            ("Days Covered", f"{len(vis_daily):,}", f"{years_to_show[0]}-{years_to_show[-1]}" if len(years_to_show) > 1 else str(years_to_show[0])),
+            ("Average PM2.5", f"{valid_pm.mean():.1f} ug/m3" if not valid_pm.empty else "N/A", "Daily across selection"),
+            ("Peak Day", f"{peak_row['metric_val']:.1f} ug/m3" if peak_row is not None else "N/A", peak_row["cal_date"].strftime("%b %d, %Y") if peak_row is not None else ""),
+            ("Unhealthy+ Days", f"{int((valid_pm > 35.0).sum()):,}", "> 35 ug/m3 DENR threshold"),
+        ])
+    elif effective_layer == "24h warning ensemble":
+        render_kpis([
+            ("Days Covered", f"{len(vis_daily):,}", f"{horizon}h horizon"),
+            ("Scored Hours", f"{len(vis_hourly):,}", period_filter),
+            ("Warning Days", f"{int((vis_daily['z'] == 2).sum()):,}", ">= 2 of 3 voters"),
+            ("Warning Hours", f"{int((vis_hourly['warning_flag'] == 1).sum()):,}", "Experimental watch"),
+        ])
+    else:
+        both = vis_hourly.dropna(subset=["pred_code", "actual_code"])
+        fifth = (
+            ("Hourly Match", f"{(both['pred_code'] == both['actual_code']).mean() * 100:.2f}%", "vs. actual target")
+            if not both.empty
+            else ("Days Covered", f"{len(vis_daily):,}", period_filter)
         )
+        render_kpis([
+            ("Scored Hours", f"{len(vis_hourly):,}", f"{horizon}h horizon"),
+            ("Good Days", f"{int((vis_daily['z'] == 1).sum()):,}", "0 to 25 ug/m3"),
+            ("Fair Days", f"{int((vis_daily['z'] == 2).sum()):,}", "25.1 to 35 ug/m3"),
+            ("Unhealthy+ / Warn", f"{int(vis_daily['z'].isin([3, 4]).sum()):,}", "> 35 ug/m3 or watch"),
+            fifth,
+        ])
 
-        # Day inspector
-        _html_block(
-            '<div class="section-kicker">Day Inspector</div>'
-            '<div class="section-title">Inspect Any Day, 24-72h Outlook &amp; Guidance</div>'
+    daily_lookup = {row["cal_date"]: row for row in vis_daily.to_dict(orient="records")}
+    render_yearly_heatmap_card(
+        daily_lookup=daily_lookup,
+        years=years_to_show,
+        layer=effective_layer,
+        palette_name=palette_name,
+        horizon=horizon,
+        is_demo=is_demo,
+        show_eval=show_eval,
+    )
+
+    # Day inspector
+    _html_block(
+        '<div class="section-kicker">Day Inspector</div>'
+        '<div class="section-title">Inspect Any Day, 24-72h Outlook &amp; Guidance</div>'
+    )
+    available_dates = sorted(vis_daily["cal_date"].tolist())
+    default_day = date(2026, 9, 1) if date(2026, 9, 1) in daily_lookup else available_dates[-1]
+
+    col_d1, col_d2 = st.columns([1.4, 2.6])
+    with col_d1:
+        picked_date = st.date_input(
+            "Jump to date",
+            value=default_day,
+            min_value=available_dates[0],
+            max_value=available_dates[-1],
         )
-        available_dates = sorted(vis_daily["cal_date"].tolist())
-        default_day = date(2026, 9, 1) if date(2026, 9, 1) in daily_lookup else available_dates[-1]
+    if picked_date not in daily_lookup:
+        nearest = min(available_dates, key=lambda d: abs((d - picked_date).days))
+        st.caption(f"No data on {picked_date.strftime('%Y-%m-%d')}. Showing nearest available day: {nearest.strftime('%Y-%m-%d')}.")
+        selected_day = nearest
+    else:
+        selected_day = picked_date
 
-        col_d1, col_d2 = st.columns([1.4, 2.6])
-        with col_d1:
-            picked_date = st.date_input(
-                "Jump to date",
-                value=default_day,
-                min_value=available_dates[0],
-                max_value=available_dates[-1],
-            )
-        if picked_date not in daily_lookup:
-            nearest = min(available_dates, key=lambda d: abs((d - picked_date).days))
-            st.caption(f"No data on {picked_date.strftime('%Y-%m-%d')}. Showing nearest available day: {nearest.strftime('%Y-%m-%d')}.")
-            selected_day = nearest
-        else:
-            selected_day = picked_date
+    with col_d2:
+        info_sel = daily_lookup[selected_day]
+        pm_txt = f" | Mean {info_sel['pm_mean']:.1f}, Max {info_sel['pm_max']:.1f} ug/m3" if pd.notna(info_sel["pm_mean"]) else ""
+        st.markdown(f"**{selected_day.strftime('%A, %B %d, %Y')}**  \nStatus: **{info_sel['label']}**{pm_txt} ({info_sel['n_hours']}h)")
 
-        with col_d2:
-            info_sel = daily_lookup[selected_day]
-            pm_txt = f" | Mean {info_sel['pm_mean']:.1f}, Max {info_sel['pm_max']:.1f} ug/m3" if pd.notna(info_sel["pm_mean"]) else ""
-            st.markdown(f"**{selected_day.strftime('%A, %B %d, %Y')}**  \nStatus: **{info_sel['label']}**{pm_txt} ({info_sel['n_hours']}h)")
+    render_horizon_outlook(
+        replay_df, ready_df, alerts_df, selected_day, date_basis, period_filter,
+        effective_layer, agg_rule, palette_name, is_demo=is_demo,
+    )
 
-        render_horizon_outlook(
-            replay_df, ready_df, alerts_df, selected_day, date_basis, period_filter,
-            effective_layer, agg_rule, palette_name, is_demo=is_demo,
-        )
+    render_advisories(daily_lookup[selected_day]["label"])
 
-        render_advisories(daily_lookup[selected_day]["label"])
+    day_df = vis_hourly[vis_hourly["cal_date"] == selected_day].copy()
+    render_hourly_capsules(day_df, date_basis, effective_layer, palette_name, show_eval=show_eval)
 
-        day_df = vis_hourly[vis_hourly["cal_date"] == selected_day].copy()
-        render_hourly_capsules(day_df, date_basis, effective_layer, palette_name)
+    trend_fig = build_pm25_trend(day_df, date_basis)
+    if trend_fig is not None:
+        st.plotly_chart(trend_fig, **stretch_kwargs())
 
-        trend_fig = build_pm25_trend(day_df, date_basis)
-        if trend_fig is not None:
-            st.plotly_chart(trend_fig, **stretch_kwargs())
+    with st.expander("View hourly table for selected day", expanded=False):
+        table_df = pd.DataFrame({
+            "Issue hour (Manila)": day_df["issue_ts"].dt.strftime("%Y-%m-%d %H:%M"),
+            "Target hour (Manila)": day_df["target_ts"].dt.strftime("%Y-%m-%d %H:%M"),
+        })
+        if day_df["pm25_24h"].notna().any():
+            table_df["24h PM2.5 (ug/m3)"] = day_df["pm25_24h"].round(2)
+        if day_df["pred_class"].notna().any():
+            table_df["LR forecast"] = day_df["pred_class"]
+        if day_df["actual_class"].notna().any():
+            table_df["Actual target"] = day_df["actual_class"]
+        if day_df["warning_flag"].notna().any():
+            for voter in VOTER_COLS:
+                table_df[voter] = day_df[voter].astype("Int64")
+            table_df["Majority vote"] = np.where(day_df["warning_flag"] == 1, "Warning", "No")
+        st.dataframe(table_df, **stretch_kwargs(), hide_index=True)
 
-        with st.expander("View hourly table for selected day", expanded=False):
-            table_df = pd.DataFrame({
-                "Issue hour (Manila)": day_df["issue_ts"].dt.strftime("%Y-%m-%d %H:%M"),
-                "Target hour (Manila)": day_df["target_ts"].dt.strftime("%Y-%m-%d %H:%M"),
-            })
-            if day_df["pm25_24h"].notna().any():
-                table_df["24h PM2.5 (ug/m3)"] = day_df["pm25_24h"].round(2)
-            if day_df["pred_class"].notna().any():
-                table_df["LR forecast"] = day_df["pred_class"]
-            if day_df["actual_class"].notna().any():
-                table_df["Actual target"] = day_df["actual_class"]
-            if day_df["warning_flag"].notna().any():
-                for voter in VOTER_COLS:
-                    table_df[voter] = day_df[voter].astype("Int64")
-                table_df["Majority vote"] = np.where(day_df["warning_flag"] == 1, "Warning", "No")
-            st.dataframe(table_df, **stretch_kwargs(), hide_index=True)
-
-        export_cols = [
-            "cal_date", "label", "n_hours", "pm_mean", "pm_max",
-            "pred_good", "pred_fair", "pred_unh", "act_unh", "warn_hours",
-        ]
-        st.download_button(
-            "Download daily heatmap CSV",
-            data=vis_daily[export_cols].to_csv(index=False).encode("utf-8"),
-            file_name="aqi_watch_yearly_heatmap.csv",
-            mime="text/csv",
-        )
+    export_cols = [
+        "cal_date", "label", "n_hours", "pm_mean", "pm_max",
+        "pred_good", "pred_fair", "pred_unh", "act_unh", "warn_hours",
+    ]
+    st.download_button(
+        "Download daily heatmap CSV",
+        data=vis_daily[export_cols].to_csv(index=False).encode("utf-8"),
+        file_name="aqi_watch_yearly_heatmap.csv",
+        mime="text/csv",
+    )
 
 
 if __name__ == "__main__":
