@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AQI Watch · Ortigas station</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f5;color:#142f33;font:15px/1.48 "Segoe UI",Arial,sans-serif}main,header>div{max-width:1120px;margin:auto;padding:0 24px}header{background:white;border-bottom:1px solid #dce5e4}header>div,.row,.nav,.brand,.controls,.buttons{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div,.row{justify-content:space-between}header>div{min-height:75px}.brand{font-size:22px;font-weight:750;letter-spacing:-.7px}.brand svg{background:#075e59;border-radius:12px;padding:7px}button,select{cursor:pointer;font:inherit;font-weight:600;color:inherit;background:white;border:1px solid #cfdddb;border-radius:9px;padding:10px 14px}button:hover,select:hover{background:#e3f2ee}button:disabled{opacity:.35;cursor:default}button:focus-visible,select:focus-visible{outline:3px solid #009987}.nav button{border:0;color:#52696e}.nav button.active,.primary,.primary:hover{background:#075e59;color:white}h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,4vw,36px);letter-spacing:-1.2px;line-height:1.2;margin-bottom:5px}h2{font-size:21px;letter-spacing:-.5px}h3{font-size:17px}small,.sub,footer{color:#516a70;font-size:14px}.title{margin:26px 0 21px}.tag{color:#086458;background:#def0e9;padding:6px 11px;border-radius:20px;font-weight:650;font-size:13px}.controls{margin-bottom:18px;gap:7px}.controls select{max-width:100%}.buttons{gap:6px;margin-left:auto}.buttons button{font-size:14px;padding:10px 12px}.buttons .picked{border-color:#0a726b;color:#075e59;background:#e0f1ec}.grid{display:grid;grid-template-columns:1.13fr 1fr;gap:18px;margin-bottom:18px}.card,.hero{background:white;border-radius:18px;padding:24px;border:1px solid #dbe4e3;overflow:hidden}.hero{background:linear-gradient(115deg,#073c42 14%,#0d605f 70%,#287a75);position:relative;color:#fff;border:none;min-height:250px}.hero canvas{position:absolute;bottom:0;right:0;width:100%;height:100%}.hero>div{position:relative}.kicker{font-size:12px;font-weight:700;letter-spacing:1.45px;text-transform:uppercase}.hero .kicker,.hero small{color:#c1e6df}.num{font-size:58px;letter-spacing:-2px;font-weight:650;line-height:1.35}.unit{font-size:18px;color:#d6efec}.pill{display:inline-block;font-weight:700;padding:4px 11px;border-radius:7px;font-size:14px}.p0{background:#d8f6e5;color:#095736}.p1{background:#fff0bd;color:#785004}.p2{background:#ffe0d3;color:#8e3611}.hero small{display:block;margin-top:18px;max-width:70%}.status{font-size:25px;font-weight:720;letter-spacing:-.65px;margin:8px 0 4px;color:#006456}.on .status{color:#983809}.on{background:#fff7ec;border-color:#f1d9b7}.bar{display:flex;gap:6px;margin:15px 0 9px}.bar span{flex:1;height:7px;background:#dfe6e5;border-radius:8px}.bar .yes{background:#de692e}.votes{display:flex;justify-content:space-between;gap:6px;font-size:13px;color:#40585a}.votes b{display:block;font-size:15px}.yesText{color:#9a3c0f}.card>.row{margin-bottom:13px}table{width:100%;border-collapse:collapse;text-align:left}th{font-weight:600;color:#54686b;font-size:13px}td,th{padding:11px 8px;border-bottom:1px solid #e6eceb}td:first-child,th:first-child{padding-left:0}tr:last-child td{border:0}.scroll{overflow:auto}.result{border-radius:10px;background:#edf5f3;padding:14px;margin-top:12px}.data{margin:12px 0 20px}.note{margin-top:13px;font-size:14px;color:#52686b}footer{margin:20px 0 28px}details{margin-top:16px}summary{cursor:pointer;font-weight:650}details p{margin:10px 0}#evidence p{margin:10px 0 14px}.stat{font-size:36px;letter-spacing:-1px;font-weight:650}.nowrap{white-space:nowrap}[hidden]{display:none!important}
+@media(max-width:860px){.grid{grid-template-columns:1fr}.buttons{margin:4px 0 0;width:100%}.hero{min-height:230px}header>div{padding-block:12px}.nav{gap:3px}.nav button{font-size:14px;padding:9px}.card,.hero{padding:18px}main,header>div{padding-inline:15px}.controls{gap:5px}select,button{padding:9px}.votes{font-size:12px}.buttons button{font-size:13px;padding:9px}.row{gap:8px}th,td{font-size:13px;padding:10px 5px}.pill{font-size:13px}.title{margin:18px 0}}
+</style></head>
+<body><header><div><div class="brand"><svg width="40" height="40" viewBox="0 0 28 28" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"><path d="M2 9h12a3 3 0 1 0-3-3M2 14h20a3 3 0 1 0-3-3M5 19h11a3 3 0 1 1-3 3"/></svg>AQI Watch</div>
+<nav class="nav"><button id="stationTab" class="active">Station replay</button><button id="evidenceTab">Model results</button></nav></div></header>
+<main><div class="row title"><div><h1>Ortigas station</h1><p class="sub">Mandaluyong City, Philippines · Manila time (UTC+8)</p></div><span class="tag">Historical replay · 2026</span></div>
+<section id="station">
+<div class="controls"><button id="prev" aria-label="Previous available observation">←</button><select id="day" aria-label="Observation date"></select><select id="hour" aria-label="Observation hour"></select><button id="next" aria-label="Next available observation">→</button>
+<div class="buttons"><button data-key="2026-08-25 01">Routine day</button><button data-key="2026-08-31 01">Aug 31 haze</button><button data-key="2026-09-27 10">Sep 27 case</button></div></div>
+<div class="grid">
+<section class="hero"><canvas id="sky" width="1120" height="520" aria-hidden="true"></canvas><div><div class="kicker">PM2.5 · trailing 24-hour average</div><div><span id="value" class="num"></span> <span class="unit">µg/m³</span></div><div id="category"></div><small id="reading"></small></div></section>
+<section id="alert" class="card" aria-live="polite"><div class="row"><span class="kicker">24-hour warning</span><strong id="count"></strong></div><div class="status" id="status"></div><p id="explain"></p><div id="bar" class="bar"></div><div class="votes" id="votes"></div></section>
+</div>
+<section class="card"><div class="row"><div><h2>Air quality forecast</h2><p class="sub">Logistic Regression · three risk categories</p></div><button class="primary" id="reveal">Reveal actual results</button></div><div class="scroll"><table><thead><tr><th>Horizon</th><th>Target hour</th><th>Forecast</th><th id="actualHead">Actual</th></tr></thead><tbody id="forecast"></tbody></table></div>
+<div id="outcome" class="result" hidden></div><p class="note">The forecast shows the most likely category. The warning uses a separate two-out-of-three vote for the 24-hour target.</p></section>
+<details class="card"><summary>How to read this replay</summary><p>Choose an input hour or use the arrows to step between available records. The replay skips gaps. Dates mark the start of each hourly interval. Actual results are the recorded categories for the target hours.</p><p>Good covers averages up to 25 µg/m³. Fair covers values above 25 through 35. Unhealthy or worse covers values above 35. The project requires at least 18 usable hours per rolling day and fills some short gaps.</p><p>The alert concerns a specific hour 24 hours ahead. A warning can precede the start of a longer pollution episode by fewer than 24 hours.</p></details></section>
+<section id="evidence" hidden><div class="grid"><div class="card"><div class="kicker">24-hour test · unhealthy hours caught</div><div class="stat">12 of 12</div><p>All 12 target hours fell within one haze episode. The first matching input hour ended at 2 AM on August 31. The episode began at 6 PM, giving a potential 16-hour lead assuming immediate reporting.</p></div>
+<div class="card"><div class="kicker">24-hour test · warning precision</div><div class="stat">44.44%</div><p>Of 27 hours flagged, 12 were unhealthy and 15 were false alarms. Linear SVM alone produced 49 false-alert hours. Voting reduced that count by 69.4% on this test.</p></div></div>
+<section class="card"><h2>How consistent were the warnings?</h2><p>Each row counts forecast hours. Multiple alerts may refer to one event.</p><div class="scroll"><table><thead><tr><th>24-hour vote</th><th>Hits / unhealthy</th><th>False hours</th><th>Precision</th></tr></thead><tbody><tr><td>Earlier validation</td><td>21 / 45</td><td>250</td><td>7.75%</td></tr><tr><td>Test</td><td>12 / 12</td><td>15</td><td>44.44%</td></tr></tbody></table></div>
+<p>The team had already studied the haze episode when choosing the three voters. In a separate 2024 replay with less training data, two voters agreed on enough misses to limit detection to 2–5 of 38 unhealthy target hours. Missing LightGBM votes prevent an exact count.</p>
+<h2>Three-class forecast performance</h2><p class="sub">Logistic Regression · 2,167 test records per horizon</p><div class="scroll"><table><thead><tr><th>Horizon</th><th>Accuracy</th><th>Macro F1</th><th>Unhealthy hits</th></tr></thead><tbody><tr><td>24 hours</td><td>94.46%</td><td>0.341</td><td>0 / 12</td></tr><tr><td>48 hours</td><td>95.48%</td><td>0.326</td><td>N/A</td></tr><tr><td>72 hours</td><td>94.69%</td><td>0.324</td><td>N/A</td></tr></tbody></table></div><p>At 24 hours, 2,058 of 2,167 targets were Good. The 48- and 72-hour test sets had no unhealthy targets, so recall is undefined. These results support a classroom demonstration. Reliability on future episodes is still unknown.</p></section></section>
+<footer>Research prototype · Saved test predictions · OpenAQ PM2.5 and Open-Meteo weather · Historical data only</footer></main>
+<script>
+const records=DATASET;
+const el=id=>document.getElementById(id);
+const labels=['Good','Fair','Unhealthy or worse'];
+const pill=n=>'<span class="pill p'+n+'">'+labels[n]+'</span>';
+const dates=[...new Set(records.map(r=>r[0].slice(0,10)))];
+const dateLabel=d=>new Date(d+'T00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+const clock=h=>(h%12||12)+':00 '+(h>=12?'PM':'AM');
+const format=t=>dateLabel(t.slice(0,10))+' · '+clock(+t.slice(11,13));
+const target=(t,h)=>new Date(Date.parse(t.replace(' ','T')+':00Z')+h*3600000).toISOString().slice(0,13);
+let index=0,shown=false;
+function render(){
+ const [t,value,risk,pred,actual,flags,imputed]=records[index];
+ const count=flags.reduce((a,b)=>a+b,0),warning=count>=2;
+ el('value').textContent=value.toFixed(2);
+ el('category').innerHTML=pill(risk);
+ el('reading').textContent='Input hour · '+format(t)+(imputed?' · Current PM2.5 interpolated':'');
+ el('count').textContent=count+' of 3 votes';
+ el('alert').classList.toggle('on',warning);
+ el('status').textContent=warning?'Early warning':'No warning triggered';
+ el('explain').textContent=(warning?'Possible unhealthy air at ':'Fewer than two models flagged ')+format(target(t,24))+'.';
+ el('bar').innerHTML=flags.map(f=>'<span class="'+(f?'yes':'')+'"></span>').join('');
+ el('votes').innerHTML=flags.map((f,i)=>'<div>'+['Linear SVM','Nearest Centroid','LightGBM'][i]+'<b class="'+(f?'yesText':'')+'">'+(f?'Flag':'No flag')+'</b></div>').join('');
+ el('actualHead').hidden=!shown;
+ el('forecast').innerHTML=pred.map((v,i)=>'<tr><td><b>+'+(i+1)*24+' h</b></td><td>'+format(target(t,(i+1)*24))+'</td><td>'+pill(v)+'</td>'+(shown?'<td>'+pill(actual[i])+'</td>':'')+'</tr>').join('');
+ el('reveal').textContent=shown?'Hide actual results':'Reveal actual results';
+ el('outcome').hidden=!shown;
+ el('outcome').textContent='24-hour warning check · '+(warning?(actual[0]===2?'Correct warning. The target hour was unhealthy.':'False alarm. The target hour was '+labels[actual[0]]+'.'):(actual[0]===2?'Missed warning. The target hour was unhealthy.':'Correct. The target hour was '+labels[actual[0]]+'.'));
+}
+function selectRecord(i){
+ index=i;shown=false;
+ const stamp=records[i][0],date=stamp.slice(0,10);
+ el('day').value=date;
+ el('hour').replaceChildren();
+ records.forEach(([t],j)=>{if(t.startsWith(date))el('hour').add(new Option(clock(+t.slice(11)),j))});
+ el('hour').value=String(i);
+ el('prev').disabled=i===0;el('next').disabled=i===records.length-1;
+ document.querySelectorAll('[data-key]').forEach(btn=>btn.classList.toggle('picked',btn.dataset.key===stamp));
+ render();
+}
+dates.forEach(d=>el('day').add(new Option(dateLabel(d),d)));
+el('day').onchange=()=>selectRecord(records.findIndex(r=>r[0].startsWith(el('day').value)));
+el('hour').onchange=()=>selectRecord(+el('hour').value);
+el('prev').onclick=()=>selectRecord(index-1);
+el('next').onclick=()=>selectRecord(index+1);
+el('reveal').onclick=()=>{shown=!shown;render()};
+document.querySelectorAll('[data-key]').forEach(btn=>btn.onclick=()=>selectRecord(records.findIndex(r=>r[0]===btn.dataset.key)));
+function tab(results){
+ el('station').hidden=results;el('evidence').hidden=!results;
+ el('stationTab').classList.toggle('active',!results);
+ el('evidenceTab').classList.toggle('active',results)
+}
+el('stationTab').onclick=()=>tab(false);
+el('evidenceTab').onclick=()=>tab(true);
+function skyline(){
+ const ctx=el('sky').getContext('2d');
+ ctx.fillStyle='#aee6d93b';ctx.beginPath();ctx.arc(896,146,83,0,Math.PI*2);ctx.fill();
+ for(let layer=0;layer<3;layer++){
+  for(let x=520+layer*43;x<1120;x+=66){
+   const height=45+Math.floor((1+Math.cos(x*0.072+layer))*74)+(x>720?105:0)-layer*48;
+   const top=520-height;
+   ctx.fillStyle=['#81bbb64d','#245c60','#0e444a'][layer];
+   ctx.fillRect(x,top,61,Math.max(height,0));
+   ctx.fillRect(x+13,top-12,35,13);
+   ctx.fillStyle='#aee5d744';
+   for(let y=top+13;y<520;y+=19)for(let j=8;j<55;j+=14)if((y+j)%3)ctx.fillRect(x+j,y,5,7)
+  }
+ }
+}
+skyline();tab(false);selectRecord(records.findIndex(r=>r[0]==='2026-08-31 01'));
+</script></body></html>
