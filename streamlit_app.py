@@ -236,9 +236,9 @@ DISCRETE_PALETTES: dict[str, dict[str, dict[int, tuple[str, str, str]]]] = {
 
 ADVISORIES: dict[str, dict[str, str]] = {
     "Good": {
-        "Residents": "Air quality stays within 0 to 25 ug/m3. Routine commuting, walking, and outdoor exercise are generally safe.",
-        "Schools": "Normal outdoor PE, recess, and sports programs can proceed. Keep classrooms naturally ventilated when weather permits.",
-        "Local Government": "No special advisory needed. Maintain routine monitoring and watch upcoming 48h and 72h shifts.",
+        "Residents": "This tool shows PM2.5 in the Good range (0 to 25 ug/m3). Routine outdoor activity is usually fine, but this sensor tends to read low, so sensitive groups should still watch for symptoms and official advisories.",
+        "Schools": "This tool shows no elevated PM2.5. Follow your usual school policy and any official DENR-EMB or school-authority advisory, which take precedence over this forecast.",
+        "Local Government": "This tool shows no elevated PM2.5. Base any public advisory on official DENR-EMB bulletins, and watch the 48h and 72h outlook here only as background.",
     },
     "Fair": {
         "Residents": "Moderate PM2.5 levels (25.1 to 35 ug/m3). People with asthma, heart or lung conditions, older adults, and children should pace prolonged outdoor exertion, especially near the 08:00 peak.",
@@ -248,7 +248,7 @@ ADVISORIES: dict[str, dict[str, str]] = {
     "Unhealthy or worse": {
         "Residents": "Elevated PM2.5 (> 35 ug/m3). Limit prolonged outdoor exposure along busy Ortigas corridors, close windows during haze, and wear a well-fitting mask outdoors.",
         "Schools": "Move strenuous PE and athletic practices indoors, keep vulnerable students in filtered spaces, and notify parents early.",
-        "Local Government": "Coordinate with Mandaluyong health offices to issue proactive public advisories and cross-check against official DENR-EMB bulletins.",
+        "Local Government": "Cross-check with official DENR-EMB bulletins and Mandaluyong health offices before issuing any public advisory. Do not issue advisories based on this tool alone.",
     },
     "Early warning": {
         "Residents": "Early warning triggered (unhealthy risk score met the alert threshold). Plan ahead for reduced outdoor time, especially for children, seniors, and sensitive commuters.",
@@ -278,7 +278,7 @@ ADVISORIES: dict[str, dict[str, str]] = {
 }
 
 SHORT_TIPS: dict[str, str] = {
-    "Good": "Safe for routine outdoor activities.",
+    "Good": "Good range; usually fine for routine outdoor activity.",
     "Fair": "Sensitive groups should pace outdoor exertion.",
     "Unhealthy or worse": "Limit prolonged outdoor exposure.",
     "Early warning": "Early watch: plan for possible poor air.",
@@ -2281,6 +2281,51 @@ def render_horizon_outlook(
     _html_block(f'<div class="outlook-grid">{"".join(cards_html)}</div>')
 
 
+def render_disclaimer(replay_df: pd.DataFrame | None, ready_df: pd.DataFrame | None) -> None:
+    """Unofficial-status notice, known limitations, and how current the data is."""
+    st.info(
+        "**Unofficial research forecast.** AQI Watch is a student data science project. It is **not** an official "
+        "air quality forecast or advisory, and it does not replace DENR-EMB, PAGASA or local government announcements. "
+        "It is general information, not medical advice. For decisions about health, school activities or public "
+        "notices, follow official DENR-EMB bulletins and health professionals.\n\n"
+        "**Known limitations.** All readings come from one low-cost sensor (Clarity, OpenAQ #3015285). Over 475 days it "
+        "read on average 11.8 ug/m3 *lower* than the reference-grade Manila monitor (r = 0.61), so real levels may be "
+        "higher than shown. In testing, the 24-hour model correctly forecast none of the 12 unhealthy hours, so a "
+        "\"Good\" forecast does not rule out poor air. Days without enough valid readings are left blank, not estimated.",
+        icon=":material/info:",
+    )
+    now = pd.Timestamp.now(tz=LOCAL_TZ)
+    rec = ready_df.loc[ready_df["pm25_24h"].notna(), "issue_ts"].max() if ready_df is not None else pd.NaT
+    issued = replay_df["issue_ts"].max() if replay_df is not None and not replay_df.empty else pd.NaT
+    parts = []
+    if pd.notna(rec):
+        parts.append(f"latest recorded hour {rec:%b %d, %Y %H:%M}")
+    if pd.notna(issued):
+        parts.append(f"latest forecast issued {issued:%b %d, %Y %H:%M}")
+    if not parts:
+        return
+    text = "Data as of Manila time: " + "; ".join(parts) + "."
+    if pd.isna(issued) or now - issued > pd.Timedelta(hours=24):
+        st.warning(
+            f"{text} This is more than a day old, so it is a historical view, not a current forecast. "
+            "Use Live refresh or run app/refresh_forecast.py for current data.",
+            icon=":material/schedule:",
+        )
+    else:
+        st.caption(text)
+
+
+def render_footer() -> None:
+    st.caption(
+        "**Data sources.** PM2.5 from OpenAQ (data provider: Clarity; licence set by the provider), weather from "
+        "Open-Meteo (CC BY 4.0), and station surroundings from OpenStreetMap contributors (ODbL). "
+        "**Privacy.** AQI Watch does not collect, store or share personal data. An OpenAQ key typed into the sidebar "
+        "is used only for requests to OpenAQ and is not saved to disk. "
+        "**Status.** Research prototype by Introduction to Data Science Group 2; not affiliated with DENR-EMB, "
+        "PAGASA, OpenAQ or the Mandaluyong City government."
+    )
+
+
 def render_advisories(status_label: str, audience_filter: str = "All") -> None:
     guide = ADVISORIES.get(status_label, ADVISORIES["No data"])
     roles = [
@@ -2596,6 +2641,7 @@ def main() -> None:
 
     replay_df, ready_df, alerts_df = load_inputs_from_sidebar()
     render_hero(st.session_state.pop("_hero_badge", "Saved Snapshot Loaded"))
+    render_disclaimer(replay_df, ready_df)
 
     if replay_df is None and ready_df is None and alerts_df is None:
         st.info("Select Local folder or Upload files in the sidebar to load your AQI Watch CSV files.")
@@ -2958,6 +3004,7 @@ def main() -> None:
         label_visibility="collapsed",
     )
     render_advisories(info_sel["label"], audience_filter=audience_choice)
+    st.caption("General guidance generated from this unofficial forecast, not medical advice. Official DENR-EMB and health-office advisories take precedence.")
 
     day_df = vis_hourly[vis_hourly["cal_date"] == selected_day].copy()
     render_hourly_capsules(day_df, date_basis, effective_layer, palette_name, theme, show_eval=show_eval)
@@ -3000,6 +3047,7 @@ def main() -> None:
 
     with st.expander("How to use AQI Watch", expanded=False):
         render_user_guide_section()
+    render_footer()
 
 
 if __name__ == "__main__":
