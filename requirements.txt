@@ -6,3 +6,6 @@ numpy
 pandas>=2.2
 requests
 scikit-learn
+xgboost
+lightgbm
+catboost
