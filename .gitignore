@@ -14,3 +14,6 @@ cache/
 # Never commit API keys
 .env
 .venv/
+
+# Streamlit secrets (OpenAQ key)
+.streamlit/secrets.toml

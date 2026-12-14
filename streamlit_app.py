@@ -139,7 +139,6 @@ ORTIGAS_LOCATION_ID = 3015285
 ORTIGAS_PM25_SENSOR_ID = 10253230
 ORTIGAS_LAT = 14.5869
 ORTIGAS_LON = 121.0614
-DEFAULT_OPENAQ_API_KEY = "ac13ac0fac7244974678be6aea14f2a05501b97926d8362b438fef89ea052065"
 CLASS_NAMES = ["Good", "Fair", "Unhealthy or worse"]
 CLASS_TO_CODE = {name: idx for idx, name in enumerate(CLASS_NAMES)}
 CODE_TO_CLASS = {idx: name for idx, name in enumerate(CLASS_NAMES)}
@@ -300,6 +299,23 @@ SHORT_TIPS: dict[str, str] = {
 # Color, theme & HTML helpers
 # ---------------------------------------------------------------------------
 
+
+
+def default_openaq_key() -> str:
+    """OpenAQ key from the environment, Streamlit secrets, or notebooks/.env. Never hardcode it."""
+    key = os.environ.get("OPENAQ_API_KEY", "")
+    if not key:
+        try:
+            key = st.secrets.get("OPENAQ_API_KEY", "")
+        except Exception:  # no secrets.toml
+            key = ""
+    env = Path(__file__).parent / "notebooks" / ".env"
+    if not key and env.exists():
+        for line in env.read_text(encoding="utf-8").splitlines():
+            name, _, value = line.partition("=")
+            if name.strip() == "OPENAQ_API_KEY":
+                key = value.strip().strip("\"'")
+    return str(key).strip()
 
 def get_theme(dark_mode: bool) -> dict[str, str]:
     return THEMES["dark"] if dark_mode else THEMES["light"]
@@ -1665,7 +1681,9 @@ def fetch_live_ortigas_snapshot(openaq_api_key: str = "", lookback_days: int = 7
     }).dropna(subset=["issue_ts"]).drop_duplicates("issue_ts", keep="last")
 
     headers = {"User-Agent": "AQI-Watch-Ortigas/1.0"}
-    key = (openaq_api_key or os.environ.get("OPENAQ_API_KEY", "") or DEFAULT_OPENAQ_API_KEY).strip()
+    key = (openaq_api_key or default_openaq_key()).strip()
+    if not key:
+        raise ValueError("No OpenAQ API key: set OPENAQ_API_KEY in the environment, .streamlit/secrets.toml or notebooks/.env.")
     if key:
         headers["X-API-Key"] = key
 
@@ -2598,7 +2616,7 @@ def load_inputs_from_sidebar() -> tuple[
     if mode == "Live refresh (OpenAQ + Open-Meteo)":
         api_key = st.sidebar.text_input(
             "OpenAQ v3 API key",
-            value=os.environ.get("OPENAQ_API_KEY", DEFAULT_OPENAQ_API_KEY),
+            value=default_openaq_key(),
             type="password",
             help="OpenAQ v3 requires an X-API-Key header for live sensor queries.",
         )
