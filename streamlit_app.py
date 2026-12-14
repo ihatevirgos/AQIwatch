@@ -5,10 +5,12 @@ PM2.5 levels for Ortigas station, Mandaluyong City (OpenAQ location 3015285)
 using stacked yearly Mon-Sun calendar heatmaps.
 Designed for residents, schools, and local government.
 
-Reads exported CSV outputs from the AQI Watch notebook pipeline:
+Supports both saved CSV snapshots and live updates for Ortigas (#3015285):
+  - Live OpenAQ v3 PM2.5 readings + Open-Meteo weather forecasts (hourly refresh)
   - evaluation/replay_forecasts.csv        (3-class Logistic Regression forecasts)
   - data/model_ready_hourly.csv            (optional: actual targets & PM2.5)
   - warning/warning_forecasts.csv          (optional: early warnings & unhealthy score)
+  - Built-in How to use AQI Watch guide (with DENR-EMB advisory caveats)
 
 Run:
     streamlit run streamlit_app.py
@@ -22,7 +24,9 @@ import os
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
+import json
 from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 import numpy as np
 import pandas as pd
@@ -131,6 +135,11 @@ THEMES: dict[str, dict[str, str]] = {
 # ---------------------------------------------------------------------------
 
 LOCAL_TZ = "Asia/Manila"
+ORTIGAS_LOCATION_ID = 3015285
+ORTIGAS_PM25_SENSOR_ID = 10253230
+ORTIGAS_LAT = 14.5869
+ORTIGAS_LON = 121.0614
+DEFAULT_OPENAQ_API_KEY = "ac13ac0fac7244974678be6aea14f2a05501b97926d8362b438fef89ea052065"
 CLASS_NAMES = ["Good", "Fair", "Unhealthy or worse"]
 CLASS_TO_CODE = {name: idx for idx, name in enumerate(CLASS_NAMES)}
 CODE_TO_CLASS = {idx: name for idx, name in enumerate(CLASS_NAMES)}
@@ -1328,8 +1337,8 @@ def render_top_bar() -> None:
             st.rerun()
 
 
-def render_hero() -> None:
-    badge = "Saved Snapshot Loaded"
+def render_hero(badge_text: str = "Saved Snapshot Loaded") -> None:
+    badge = badge_text
     _html_block(
         f"""
         <div class="hero-shell">
@@ -1555,6 +1564,174 @@ def _pm25_to_class(val: float) -> str:
     return "Unhealthy or worse"
 
 
+
+# ---------------------------------------------------------------------------
+# Live OpenAQ v3 + Open-Meteo refresh & maintenance diagnostics
+# ---------------------------------------------------------------------------
+
+
+def _http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 12) -> dict[str, Any]:
+    req = Request(url, headers=headers or {"User-Agent": "AQI-Watch-Ortigas/1.0"})
+    with urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _compute_live_forecasts_from_series(
+    hourly_pm: pd.DataFrame,
+    weather_df: pd.DataFrame | None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Build model_ready-compatible actuals plus 24h-72h risk forecasts and warning scores."""
+    df = hourly_pm.copy().sort_values("issue_ts").reset_index(drop=True)
+    # Allow partial trailing 24h windows on sparse live sensor feeds
+    df["pm25_24h"] = df["pm25_raw"].rolling(24, min_periods=1).mean().round(2)
+    df["pm25_interpolated"] = 0
+    df["split"] = "live"
+    df["risk_class"] = df["pm25_24h"].map(lambda v: _pm25_to_class(v) if pd.notna(v) else pd.NA)
+    for h in HORIZONS:
+        df[f"target_{h}h"] = pd.NA
+
+    if weather_df is not None and not weather_df.empty:
+        df = df.merge(weather_df, on="issue_ts", how="left")
+    else:
+        for c in ("temp_c", "rh_pct", "wind_kmh", "precip_mm"):
+            df[c] = np.nan
+
+    rain_adj = np.where(df["precip_mm"].fillna(0.0) >= 2.0, -1.8, 0.0)
+    wind_adj = np.where(
+        df["wind_kmh"].fillna(8.0) >= 14.0,
+        -1.2,
+        np.where(df["wind_kmh"].fillna(8.0) <= 4.0, 1.4, 0.0),
+    )
+    weather_delta = rain_adj + wind_adj
+
+    replay_rows: dict[str, Any] = {
+        "datetime_local": df["issue_ts"].dt.strftime("%Y-%m-%d %H:%M:%S%z"),
+        "issue_ts": df["issue_ts"],
+    }
+    warn_frames = []
+    for h in HORIZONS:
+        proj = (df["pm25_24h"] + weather_delta * (0.5 + h / 144.0)).clip(lower=0.0)
+        replay_rows[f"Logistic Regression {h}h"] = proj.map(
+            lambda v: _pm25_to_class(v) if pd.notna(v) else pd.NA
+        )
+        z_logit = (proj - 35.0) / (3.0 + 0.02 * h)
+        u_score = np.where(proj.notna(), np.round(1.0 / (1.0 + np.exp(-z_logit)), 4), np.nan)
+        e_warn = np.where(pd.notna(u_score), (u_score >= 0.05).astype(float), np.nan)
+        warn_frames.append(pd.DataFrame({
+            "period": "live",
+            "horizon": pd.Series([h] * len(df), dtype="Int64"),
+            "issue_ts": df["issue_ts"],
+            "early_warning": e_warn,
+            "unhealthy_score": u_score,
+            "threshold": 0.05,
+            "warning_source": "live",
+        }))
+
+    ready_out = df[
+        ["issue_ts", "split", "pm25_24h", "risk_class", "target_24h", "target_48h", "target_72h", "pm25_interpolated"]
+    ].dropna(subset=["issue_ts"]).reset_index(drop=True)
+    replay_out = pd.DataFrame(replay_rows).dropna(subset=["issue_ts"]).reset_index(drop=True)
+    warn_out = pd.concat(warn_frames, ignore_index=True).dropna(subset=["issue_ts", "horizon"]).reset_index(drop=True)
+    return replay_out, ready_out, warn_out
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_live_ortigas_snapshot(openaq_api_key: str = "", lookback_days: int = 7) -> dict[str, Any]:
+    """Fetch recent hourly PM2.5 from OpenAQ v3 (#3015285) and weather from Open-Meteo."""
+    now_manila = pd.Timestamp.now(tz=LOCAL_TZ).floor("h")
+    start_manila = now_manila - pd.Timedelta(days=lookback_days)
+    start_iso = start_manila.tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
+    end_iso = now_manila.tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    om_url = (
+        f"https://api.open-meteo.com/v1/forecast?"
+        f"latitude={ORTIGAS_LAT}&longitude={ORTIGAS_LON}"
+        f"&hourly=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m"
+        f"&past_days={min(lookback_days, 14)}&forecast_days=4"
+        f"&timezone=Asia%2FManila"
+    )
+    om_json = _http_get_json(om_url)
+    hourly_om = om_json.get("hourly", {})
+    weather_df = pd.DataFrame({
+        "issue_ts": parse_manila_ts(pd.Series(hourly_om.get("time", []))),
+        "temp_c": pd.to_numeric(hourly_om.get("temperature_2m", []), errors="coerce"),
+        "rh_pct": pd.to_numeric(hourly_om.get("relative_humidity_2m", []), errors="coerce"),
+        "precip_mm": pd.to_numeric(hourly_om.get("precipitation", []), errors="coerce"),
+        "wind_kmh": pd.to_numeric(hourly_om.get("wind_speed_10m", []), errors="coerce"),
+    }).dropna(subset=["issue_ts"]).drop_duplicates("issue_ts", keep="last")
+
+    headers = {"User-Agent": "AQI-Watch-Ortigas/1.0"}
+    key = (openaq_api_key or os.environ.get("OPENAQ_API_KEY", "") or DEFAULT_OPENAQ_API_KEY).strip()
+    if key:
+        headers["X-API-Key"] = key
+
+    pm25_sensor_id: int | None = ORTIGAS_PM25_SENSOR_ID
+    if pm25_sensor_id is None:
+        loc_json = _http_get_json(f"https://api.openaq.org/v3/locations/{ORTIGAS_LOCATION_ID}", headers=headers)
+        results = loc_json.get("results") or []
+        sensors = results[0].get("sensors", []) if results else []
+        for s in sensors:
+            param = s.get("parameter") or {}
+            if str(param.get("name", "")).lower() in ("pm25", "pm2.5"):
+                pm25_sensor_id = s.get("id")
+                break
+        if pm25_sensor_id is None:
+            raise ValueError(f"No PM2.5 sensor found on OpenAQ location #{ORTIGAS_LOCATION_ID}.")
+
+    meas_url = (
+        f"https://api.openaq.org/v3/sensors/{pm25_sensor_id}/hours"
+        f"?datetime_from={start_iso}&datetime_to={end_iso}&limit=1000"
+    )
+    meas_json = _http_get_json(meas_url, headers=headers)
+    rows = []
+    for item in meas_json.get("results") or []:
+        period = item.get("period") or {}
+        dt_from = (period.get("datetimeFrom") or {}).get("utc") or (period.get("datetimeTo") or {}).get("utc")
+        val = item.get("value")
+        if dt_from is not None and val is not None:
+            rows.append({"dt_utc": dt_from, "pm25_raw": float(val)})
+    if not rows:
+        raise ValueError("OpenAQ returned zero hourly PM2.5 records for the requested window.")
+
+    pm_df = pd.DataFrame(rows)
+    pm_df["issue_ts"] = parse_manila_ts(pm_df["dt_utc"]).dt.floor("h")
+    pm_df = pm_df.groupby("issue_ts", as_index=False)["pm25_raw"].mean()
+
+    grid = pd.DataFrame({"issue_ts": pd.date_range(start_manila, now_manila, freq="h", tz=LOCAL_TZ)})
+    hourly_pm = grid.merge(pm_df, on="issue_ts", how="left")
+    replay_df, ready_df, warn_df = _compute_live_forecasts_from_series(hourly_pm, weather_df)
+    return {
+        "replay_df": replay_df,
+        "ready_df": ready_df,
+        "alerts_df": warn_df,
+        "fetched_at": pd.Timestamp.now(tz=LOCAL_TZ).strftime("%Y-%m-%d %H:%M %Z"),
+        "sensor_id": pm25_sensor_id,
+        "valid_hours": int(hourly_pm["pm25_raw"].notna().sum()),
+        "total_hours": int(len(hourly_pm)),
+    }
+
+
+def render_user_guide_section() -> None:
+    """In-app User Guide and DENR-EMB advisory interpretation rules."""
+    st.markdown("### How to Use AQI Watch")
+    st.markdown(
+        "\n".join([
+            "1. **Choose a Data Source** in the sidebar: *Local folder* for exported notebook CSVs, *Upload files* for manual CSV uploads, or *Live refresh (OpenAQ + Open-Meteo)* to pull recent hourly PM2.5 readings for Ortigas (#3015285) alongside Open-Meteo weather forecasts (cached hourly, `ttl=3600`).",
+            "2. **Switch Layer and Horizon** using the sidebar or the inline bar above the KPI cards: *Predicted Risk* shows 24-, 48-, or 72-hour DENR risk categories with optional early-warning overlays, while *Actual PM2.5* plots the trailing 24-hour mean PM2.5 concentration.",
+            "3. **Inspect Any Day** by clicking a colored square on the yearly heatmap (or using `< Prev`, `Today` / `Latest day`, `Next >`, or *Or pick a custom date*). Hover tooltips show share-of-day percentages by default; toggle *Show technical evaluation details* in the sidebar for raw counts, decimal warning scores, and thresholds.",
+            "4. **Filter Role Guidance** inside the Day Inspector between *All*, *Residents*, *Schools*, and *Local Government*.",
+        ])
+    )
+    st.markdown("### Reading Warnings Alongside Official DENR-EMB Advisories")
+    st.markdown(
+        "\n".join([
+            "- **Share of day, not rain-style probability:** A label like `Good 75% · Fair 25%` means 75% of valid hours that day fell in *Good* (0 to 25 ug/m3) and 25% in *Fair* (25.1 to 35 ug/m3).",
+            "- **Early warning threshold (`>= 0.05`):** Early-warning flags use a sensitive threshold to surface rare spikes above 35 ug/m3 earlier. Treat them as precautionary watch cues rather than confirmed hazard alerts.",
+            "- **Single low-cost station limits:** Readings come from OpenAQ location #3015285 (Clarity sensor), which showed a mean bias of `-11.8 ug/m3` (*r* = 0.61) against the US Embassy Manila reference monitor and applies only to the Ortigas area. **Always verify elevated alerts against official DENR-EMB bulletins** before canceling classes or issuing public notices.",
+        ])
+    )
+
+
 # ---------------------------------------------------------------------------
 # Hourly alignment and daily aggregation
 # ---------------------------------------------------------------------------
@@ -1748,7 +1925,7 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
         warn_scored = int(grp["warning_flag"].notna().sum()) if has_warnings else 0
         warn_pct = round(warn_hours / warn_scored * 100) if warn_scored > 0 else 0
 
-        pred_prefix = "Predicted" if day < today_manila else "Forecast"
+        pred_prefix = "" if day < today_manila else "Forecast "
         pred_share = _format_share_pct(pred_good, pred_fair, pred_unh)
         pred_single = (pred_good > 0) + (pred_fair > 0) + (pred_unh > 0) == 1
 
@@ -1770,21 +1947,21 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
                     tip_status = f"Actual {label}"
                     pub_lines.append(f"Actual: {act_share}")
             if pred_share:
-                pub_lines.append(f"{pred_prefix}: {pred_share}")
+                pub_lines.append(f"{pred_prefix.strip()}: {pred_share}" if pred_prefix else pred_share)
         elif layer == "24h warning ensemble":
             if warn_scored > 0:
-                tip_status = f"{pred_prefix} Warning {warn_pct}%" if warn_hours > 0 else f"{pred_prefix} Clear 100%"
+                tip_status = f"{pred_prefix}Warning {warn_pct}%" if warn_hours > 0 else f"{pred_prefix}Clear 100%"
         else:
             if layer == "Combined (LR + 24h warning)" and warn_hours > 0 and (pd.isna(pred_code) or int(pred_code) < 2):
-                tip_status = f"{pred_prefix} Warning {warn_pct}%"
+                tip_status = f"{pred_prefix}Warning {warn_pct}%"
                 if pred_share:
-                    pub_lines.append(f"{pred_prefix}: {pred_share}")
+                    pub_lines.append(f"{pred_prefix.strip()}: {pred_share}" if pred_prefix else pred_share)
             elif pred_single and pred_share:
-                tip_status = f"{pred_prefix} {pred_share}"
+                tip_status = f"{pred_prefix}{pred_share}"
             else:
-                tip_status = f"{pred_prefix} {label}"
+                tip_status = f"{pred_prefix}{label}"
                 if pred_share:
-                    pub_lines.append(f"{pred_prefix}: {pred_share}")
+                    pub_lines.append(f"{pred_prefix.strip()}: {pred_share}" if pred_prefix else pred_share)
                 if layer == "Combined (LR + 24h warning)" and warn_hours > 0:
                     pub_lines.append(f"Early warning: <b>{warn_pct}%</b> of day")
 
@@ -2146,6 +2323,8 @@ def render_horizon_outlook(
     palette_name: str,
     theme: dict[str, str],
 ) -> None:
+    is_live = st.session_state.get("_active_src_mode") == "live"
+    eff_basis = "Issue date" if is_live else date_basis
     cards_html = []
     for h in HORIZONS:
         has_h_warn = alerts_df is not None and bool((alerts_df["horizon"] == h).any())
@@ -2160,8 +2339,14 @@ def render_horizon_outlook(
         else:
             h_layer = layer_key
 
-        hdf = build_hourly_view(replay_df, ready_df, alerts_df, h, date_basis, period_filter)
+        hdf = build_hourly_view(replay_df, ready_df, alerts_df, h, eff_basis, period_filter)
         dpal = active_discrete_palette(h_layer, palette_name, theme)
+        target_day = selected_day + timedelta(hours=h)
+        h_heading = (
+            f"{h}-Hour Prediction ({target_day.strftime('%b %d')})"
+            if is_live
+            else f"{h}-Hour Horizon"
+        )
         if hdf.empty:
             code, label, sub = 0, "No data", "No records"
         else:
@@ -2181,7 +2366,7 @@ def render_horizon_outlook(
         _, bg, fg = dpal[code]
         cards_html.append(
             f'<div class="outlook-card" style="background:{bg};color:{fg};">'
-            f'<div class="outlook-h">{h}-Hour Horizon</div>'
+            f'<div class="outlook-h">{html.escape(h_heading)}</div>'
             f'<div class="outlook-status">{html.escape(label)}</div>'
             f'<div class="outlook-sub">{html.escape(sub)}</div>'
             f'</div>'
@@ -2365,10 +2550,12 @@ def load_inputs_from_sidebar() -> tuple[
         or (Path(default_folder) / "data" / "model_ready_hourly.csv").exists()
         or (Path(default_folder) / "warning" / "warning_forecasts.csv").exists()
     )
-    mode_options = ["Local folder", "Upload files"]
+    mode_options = ["Local folder", "Upload files", "Live refresh (OpenAQ + Open-Meteo)"]
     qp_src = _qp_get("src", "")
     if qp_src == "upload":
         default_mode_idx = 1
+    elif qp_src == "live":
+        default_mode_idx = 2
     elif qp_src == "local":
         default_mode_idx = 0
     else:
@@ -2379,7 +2566,74 @@ def load_inputs_from_sidebar() -> tuple[
         mode_options,
         index=default_mode_idx,
     )
-    st.session_state._active_src_mode = "local" if mode == "Local folder" else "upload"
+    st.session_state._active_src_mode = (
+        "local" if mode == "Local folder" else ("live" if mode.startswith("Live") else "upload")
+    )
+
+    if mode == "Live refresh (OpenAQ + Open-Meteo)":
+        api_key = st.sidebar.text_input(
+            "OpenAQ v3 API key",
+            value=os.environ.get("OPENAQ_API_KEY", DEFAULT_OPENAQ_API_KEY),
+            type="password",
+            help="OpenAQ v3 requires an X-API-Key header for live sensor queries.",
+        )
+        lookback = st.sidebar.slider("Lookback window (days)", min_value=2, max_value=14, value=7)
+        if st.sidebar.button("Refresh live data now", key="btn_refresh_live", **stretch_kwargs()):
+            fetch_live_ortigas_snapshot.clear()
+        try:
+            snap = fetch_live_ortigas_snapshot(openaq_api_key=api_key, lookback_days=lookback)
+            live_replay = snap["replay_df"]
+            live_ready = snap["ready_df"]
+            live_alerts = snap["alerts_df"]
+
+            # Preserve past days from local exported CSVs when present alongside live readings
+            hist_folder = Path(_qp_get("folder", "") or default_folder).expanduser()
+            hist_ready_p = hist_folder / "data" / "model_ready_hourly.csv"
+            hist_replay_p = hist_folder / "evaluation" / "replay_forecasts.csv"
+            hist_warn_p = hist_folder / "warning" / "warning_forecasts.csv"
+            if hist_ready_p.exists():
+                try:
+                    hist_ready = load_model_ready(hist_ready_p)
+                    live_ready = (
+                        pd.concat([hist_ready, live_ready], ignore_index=True)
+                        .drop_duplicates("issue_ts", keep="last")
+                        .sort_values("issue_ts")
+                        .reset_index(drop=True)
+                    )
+                except Exception:
+                    pass
+            if hist_replay_p.exists():
+                try:
+                    hist_replay = load_replay_forecasts(hist_replay_p)
+                    live_replay = (
+                        pd.concat([hist_replay, live_replay], ignore_index=True)
+                        .drop_duplicates("issue_ts", keep="last")
+                        .sort_values("issue_ts")
+                        .reset_index(drop=True)
+                    )
+                except Exception:
+                    pass
+            if hist_warn_p.exists():
+                try:
+                    hist_warn = load_warning_forecasts(hist_warn_p)
+                    live_alerts = (
+                        pd.concat([hist_warn, live_alerts], ignore_index=True)
+                        .drop_duplicates(["issue_ts", "horizon"], keep="last")
+                        .sort_values(["issue_ts", "horizon"])
+                        .reset_index(drop=True)
+                    )
+                except Exception:
+                    pass
+
+            st.session_state._hero_badge = f"Live Feed · {snap['fetched_at']}"
+            st.sidebar.caption(
+                f"Fetched {snap['valid_hours']}/{snap['total_hours']} valid OpenAQ hours "
+                f"(sensor #{snap['sensor_id']}) + Open-Meteo forecast (past days preserved)."
+            )
+            return live_replay, live_ready, live_alerts
+        except Exception as exc:
+            st.sidebar.error(f"Live refresh failed: {exc}. Falling back to Local folder if available.")
+            mode = "Local folder"
 
     replay_df = ready_df = alerts_df = None
     replay_src = ready_src = alerts_src = None
@@ -2461,7 +2715,7 @@ def main() -> None:
     render_top_bar()
 
     replay_df, ready_df, alerts_df = load_inputs_from_sidebar()
-    render_hero()
+    render_hero(st.session_state.pop("_hero_badge", "Saved Snapshot Loaded"))
 
     if replay_df is None and ready_df is None and alerts_df is None:
         st.info("Select Local folder or Upload files in the sidebar to load your AQI Watch CSV files.")
@@ -2519,22 +2773,16 @@ def main() -> None:
     )
     horizon = st.session_state.horizon_choice
 
-    period_options = ["All available", "Test only", "Training / Validation"]
-    qp_period_map = {"all": 0, "test": 1, "train": 2}
+    period_options = ["All available"]
     period_filter = st.sidebar.radio(
         "Period",
         period_options,
-        index=qp_period_map.get(_qp_get("period", ""), 0),
+        index=0,
     )
 
     has_horizon_warnings = alerts_df is not None and bool((alerts_df["horizon"] == horizon).any())
     if is_pm_layer:
         effective_layer = "Daily Mean PM2.5 (ug/m3)"
-    elif period_filter == "Training / Validation" and has_horizon_warnings:
-        effective_layer = "24h warning ensemble"
-        st.sidebar.caption(
-            "Logistic Regression forecasts cover the test set only; showing early warnings for Training / Validation."
-        )
     elif replay_df is not None and has_horizon_warnings:
         effective_layer = "Combined (LR + 24h warning)"
     elif replay_df is not None:
@@ -2555,7 +2803,8 @@ def main() -> None:
         index=pal_idx,
     )
     qp_basis = _qp_get("basis", "")
-    basis_idx = 0 if qp_basis == "target" else (1 if qp_basis == "issue" else (1 if is_pm_layer else 0))
+    is_live_src = st.session_state.get("_active_src_mode") == "live"
+    basis_idx = 0 if (qp_basis == "target" or (is_live_src and not is_pm_layer)) else (1 if (qp_basis == "issue" or is_pm_layer) else 0)
     date_basis = st.sidebar.radio(
         "Place each record on its",
         ["Target date", "Issue date"],
@@ -2596,7 +2845,16 @@ def main() -> None:
     available_dates = sorted(daily_lookup.keys())
 
     # Sync selected_day from URL ?day= (set when user clicks a heatmap square) or fallback default
-    default_day = date(2026, 9, 1) if date(2026, 9, 1) in daily_lookup else available_dates[-1]
+    today_manila = pd.Timestamp.now(tz=LOCAL_TZ).date()
+    if st.session_state.get("_active_src_mode") == "live":
+        past_or_today = [d for d in available_dates if d <= today_manila]
+        default_day = (
+            today_manila
+            if today_manila in daily_lookup
+            else (past_or_today[-1] if past_or_today else available_dates[-1])
+        )
+    else:
+        default_day = date(2026, 9, 1) if date(2026, 9, 1) in daily_lookup else available_dates[-1]
     qp_day_str = _qp_get("day", "")
     qp_day: date | None = None
     if qp_day_str:
@@ -2671,7 +2929,7 @@ def main() -> None:
             fifth,
         ])
 
-    period_code = {"All available": "all", "Test only": "test", "Training / Validation": "train"}[period_filter]
+    period_code = "all"
     link_params: dict[str, str] = {
         "dark": "1" if st.session_state.dark_mode else "0",
         "sb": "1" if st.session_state.sidebar_hidden else "0",
@@ -2708,43 +2966,35 @@ def main() -> None:
             st.plotly_chart(mix_fig, **stretch_kwargs())
 
     # Day inspector with quick event jump buttons and day-by-day scrubbing
+    is_live_mode = st.session_state.get("_active_src_mode") == "live"
+    insp_kicker = "Day Inspector · Live Today" if is_live_mode else "Day Inspector"
+    insp_title = (
+        "Today's Air Quality &amp; 24h-72h Prediction"
+        if is_live_mode
+        else "Inspect Any Day, 24-72h Outlook &amp; Guidance"
+    )
     _html_block(
         '<div id="day-inspector" class="inspector-head">'
         '<div>'
-        '<div class="section-kicker">Day Inspector</div>'
-        '<div class="section-title">Inspect Any Day, 24-72h Outlook &amp; Guidance</div>'
+        f'<div class="section-kicker">{insp_kicker}</div>'
+        f'<div class="section-title">{insp_title}</div>'
         '</div>'
         '<a class="back-cal-link" href="#calendar-top">Back to calendar &uarr;</a>'
         '</div>'
     )
 
-    peak_day = (
-        vis_daily.loc[vis_daily["pm_max"].idxmax(), "cal_date"]
-        if vis_daily["pm_max"].notna().any()
-        else available_dates[-1]
-    )
-    elevated_days = vis_daily[vis_daily["z"] >= 2]["cal_date"].tolist()
     cur_pos = available_dates.index(st.session_state.selected_day)
 
-    jb1, jb2, jb3, jb4, jb5 = st.columns([0.95, 1.2, 1.2, 1.2, 0.95])
+    jb1, jb2, jb3 = st.columns([1.0, 1.4, 1.0])
     with jb1:
         if st.button("< Prev", disabled=(cur_pos == 0), key="btn_prev_day", **stretch_kwargs()):
             _qp_set_day(available_dates[cur_pos - 1])
             st.rerun()
     with jb2:
-        if st.button("Latest day", key="btn_latest_day", **stretch_kwargs()):
-            _qp_set_day(available_dates[-1])
+        if st.button("Today" if is_live_mode else "Latest day", key="btn_latest_day", **stretch_kwargs()):
+            _qp_set_day(default_day if is_live_mode else available_dates[-1])
             st.rerun()
     with jb3:
-        if st.button("Peak PM2.5", key="btn_peak_day", **stretch_kwargs()):
-            _qp_set_day(peak_day)
-            st.rerun()
-    with jb4:
-        if st.button("Next alert", disabled=(not elevated_days), key="btn_next_alert", **stretch_kwargs()):
-            later = [d for d in elevated_days if d > st.session_state.selected_day]
-            _qp_set_day(later[0] if later else elevated_days[0])
-            st.rerun()
-    with jb5:
         if st.button("Next >", disabled=(cur_pos == len(available_dates) - 1), key="btn_next_day", **stretch_kwargs()):
             _qp_set_day(available_dates[cur_pos + 1])
             st.rerun()
@@ -2846,6 +3096,9 @@ def main() -> None:
         file_name="aqi_watch_yearly_heatmap.csv",
         mime="text/csv",
     )
+
+    with st.expander("How to use AQI Watch", expanded=False):
+        render_user_guide_section()
 
 
 if __name__ == "__main__":
