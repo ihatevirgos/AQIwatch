@@ -6,6 +6,8 @@ The historical replay displays Logistic Regression forecasts for 24, 48 and 72 h
 
 The original six DENR categories are retained for description. The modeled target is the trailing 24-hour PM2.5 average at the target hour, using at least 18 usable hours. The three classes are Good (≤25 µg/m³), Fair (>25 through 35) and Unhealthy or worse (>35). Each forecast describes one target hour. The application displays saved predictions and has no live station feed.
 
+> **Disclaimer.** AQI Watch is an unofficial student research project. It is not an official air quality forecast and does not replace DENR-EMB, PAGASA or local government advisories, and it is not medical advice. Its single low-cost sensor read on average 11.8 µg/m³ lower than the reference-grade Manila monitor over 475 days (r = 0.61).
+
 ## Data sources
 
 | Source | What | Access |
