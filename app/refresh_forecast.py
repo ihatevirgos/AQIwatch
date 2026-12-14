@@ -163,7 +163,8 @@ def train_models(ready, features, info):
     return models
 
 
-def main(root):
+def main(root, key=None):
+    """Refresh both output files; returns a one-line summary. key overrides OPENAQ_API_KEY."""
     info = json.loads((root / "notebooks/data/model_features.json").read_text(encoding="utf-8"))
     features = info["inputs"]
 
@@ -176,7 +177,7 @@ def main(root):
     new = pd.DataFrame(index=new_index)
     if len(new_index):
         print(f"Fetching {len(new_index)} new hours: {new_index[0]:%Y-%m-%d %H:%M} to {now:%Y-%m-%d %H:%M}")
-        raw = fetch_pm25(api_key(root), new_index[0].tz_convert("UTC").date(), now.tz_convert("UTC").date())
+        raw = fetch_pm25(key or api_key(root), new_index[0].tz_convert("UTC").date(), now.tz_convert("UTC").date())
         new["pm25"] = clean_pm25(raw, new_index)
         new = new.join(fetch_weather(str(new_index[0].date()), str(now.date()))[WEATHER])
     merged = pd.concat([hist, new])
@@ -220,6 +221,7 @@ def main(root):
     print(f"Latest recorded hour: {rec.index[-1]:%Y-%m-%d %H:%M}. Latest forecast issued {last:%Y-%m-%d %H:%M}:")
     for h in HORIZONS:
         print(f"  {h}h -> {last + pd.Timedelta(hours=h):%a %b %d %H:%M}: {out[f'Logistic Regression {h}h'].iloc[-1]}")
+    return f"recorded to {rec.index[-1]:%b %d %H:%M}, forecast issued {last:%b %d %H:%M}"
 
 
 if __name__ == "__main__":
