@@ -29,6 +29,8 @@ Use Google Colab. Add the shared AQI_Watch folder as a shortcut under My Drive. 
 4. **Warnings.** Run notebooks/AQI_Watch_Ensemble_Binary.ipynb to generate the metrics, predictions and episode tables in ensemble_binary/. The notebook fits Linear SVM and Nearest Centroid and joins LightGBM predictions by period, horizon and timestamp.
 5. **Offline demo.** Download the current data/model_ready_hourly.csv, evaluation/replay_forecasts.csv and ensemble_binary/alert_predictions.csv to their corresponding folders under AQI_Watch on your computer. Run `python app/build_demo.py "PATH_TO_AQI_Watch"` from the repository root with Python 3.10+. Open the resulting AQI-Watch.html in a browser. The builder verifies the presentation snapshot before creating the replay. For different data, review the dates, checks and fixed results in the template first.
 
+6. **Refresh to today.** Run `python app/refresh_forecast.py .` from the repository root. It needs `OPENAQ_API_KEY` in the environment or in notebooks/.env. The script fetches PM2.5 and weather recorded since the snapshot and applies the same cleaning, 3-hour interpolation limit and features. It retrains the evaluated Logistic Regression models and stops unless they reproduce replay_forecasts.csv. It then writes data/recorded_hourly.csv and evaluation/latest_forecasts.csv. The Streamlit calendar shows recorded daily PM2.5, followed by the latest 24, 48 and 72-hour forecast as dashed squares.
+
 ## Additional experiments
 
 - AQI_Watch_Alternative_Models.ipynb and AQI_Watch_Five_More_Models.ipynb document the additional classifier comparisons. They can run independently on the prepared inputs.

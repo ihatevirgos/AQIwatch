@@ -918,6 +918,10 @@ def inject_theme_css(theme: dict[str, str], sidebar_hidden: bool) -> None:
             transition: transform 0.13s cubic-bezier(0.22, 1, 0.36, 1),
                         box-shadow 0.13s ease, outline 0.13s ease;
         }}
+        .hm-cell-forecast .hm-box, .hm-swatch-forecast {{
+            outline: 1.5px dashed {t["text_primary"]};
+            outline-offset: 1px;
+        }}
         .hm-cell-selected .hm-box {{
             outline: 2px solid {t["selected_ring"]};
             outline-offset: 1px;
@@ -1923,6 +1927,14 @@ def render_yearly_heatmap_card(
             f'<div class="cbar-track" style="background:{css_gradient_for(palette_name)};"></div>'
             f'<div class="cbar-ticks">{tick_html}</div>'
             f'</div>'
+            f'<div class="dleg-wrap">Forecast:'
+            + "".join(
+                f'<span class="dleg-item"><span class="dleg-swatch hm-swatch-forecast" style="background:{bg};"></span>'
+                f'{html.escape(lbl.split(" (")[0])}</span>'
+                for z, (lbl, bg, _) in sorted(active_discrete_palette("Logistic Regression (3-class)", palette_name, theme).items())
+                if z
+            )
+            + '</div>'
         )
     else:
         title_txt = f"AQI Watch: Ortigas Station Predicted Risk Heatmap ({year_span})"
@@ -1947,6 +1959,7 @@ def render_yearly_heatmap_card(
 
     year_blocks: list[str] = []
     dpal_lookup = None if is_continuous else active_discrete_palette(layer, palette_name, theme)
+    forecast_pal = active_discrete_palette("Logistic Regression (3-class)", palette_name, theme)
 
     for yr in years:
         jan1 = date(yr, 1, 1)
@@ -1990,7 +2003,18 @@ def render_yearly_heatmap_card(
                 sel_cls = " hm-cell-selected" if (selected_day is not None and cur == selected_day) else ""
 
                 info = daily_lookup.get(cur)
-                if info is None:
+                if info is not None and info.get("is_forecast"):
+                    bg = forecast_pal[int(info["z"])][1]
+                    row_cells.append(
+                        f'<div class="hm-cell hm-cell-forecast">'
+                        f'<div class="hm-box" style="background:{bg};"></div>'
+                        f'<div class="hm-tip{cls_str}">'
+                        f'<div class="hm-tip-date">{html.escape(info["tip_date"])}</div>'
+                        f'<div class="hm-tip-status"><span class="hm-tip-dot" style="background:{bg};"></span>{info["tip_status"]}</div>'
+                        f'{info["tip_public"]}'
+                        f'</div></div>'
+                    )
+                elif info is None:
                     d_str = html.escape(cur.strftime("%a, %b %d, %Y"))
                     row_cells.append(
                         f'<div class="hm-cell hm-cell-empty{sel_cls}">'
@@ -2044,6 +2068,7 @@ def render_yearly_heatmap_card(
     )
     foot = (
         f"Note: Neutral squares indicate missing observations, gap hours, or dates outside the selected period. Hover any square for details, or click a day to open it in the Day Inspector.{sel_note}"
+        + (" Dashed squares are the latest 24/48/72-hour forecast for days not yet recorded." if is_continuous else "")
     )
 
     _html_block(
@@ -2429,11 +2454,29 @@ def load_inputs_from_sidebar() -> tuple[
         except Exception as exc:
             st.sidebar.error(f"Could not read {label}: {exc}")
 
+    # Hours after the saved snapshot, written by app/refresh_forecast.py.
+    latest_src = recorded_src = None
+    if mode == "Local folder":
+        latest_src = folder / "evaluation" / "latest_forecasts.csv"
+        recorded_src = folder / "data" / "recorded_hourly.csv"
+        try:
+            if replay_df is not None and latest_src.exists():
+                extra = load_replay_forecasts(latest_src)
+                replay_df = pd.concat([replay_df, extra[extra["issue_ts"] > replay_df["issue_ts"].max()]], ignore_index=True)
+            if ready_df is not None and recorded_src.exists():
+                rec = read_csv_cached(recorded_src).copy()
+                rec["issue_ts"] = parse_manila_ts(rec["datetime_local"])
+                rec = rec[~rec["issue_ts"].isin(ready_df["issue_ts"])].assign(split="recorded")
+                ready_df = pd.concat([ready_df, rec], ignore_index=True).sort_values("issue_ts").reset_index(drop=True)
+        except Exception as exc:
+            st.sidebar.error(f"Could not read refreshed data: {exc}")
+
     st.sidebar.caption(
         "\n".join([
             f"- `model_ready_hourly.csv`: {'Loaded' if ready_df is not None else 'Not found'}",
             f"- `replay_forecasts.csv`: {'Loaded' if replay_df is not None else 'Not found'}",
             f"- `{st.session_state.get('_warn_filename', 'warning_forecasts.csv')}`: {'Loaded' if alerts_df is not None else 'Not found (optional)'}",
+            f"- `latest_forecasts.csv`: {'Loaded' if latest_src is not None and latest_src.exists() else 'Not found (run app/refresh_forecast.py)'}",
         ])
     )
     return replay_df, ready_df, alerts_df
@@ -2471,12 +2514,12 @@ def main() -> None:
     st.sidebar.header("Heatmap Controls")
 
     layer_options = []
+    if ready_df is not None:
+        layer_options.append("Recorded + Forecast PM2.5")
     if replay_df is not None or alerts_df is not None:
         layer_options.append("Predicted Risk")
-    if ready_df is not None:
-        layer_options.append("Actual PM2.5")
 
-    qp_layer_map = {"pred": "Predicted Risk", "pm": "Actual PM2.5"}
+    qp_layer_map = {"pred": "Predicted Risk", "pm": "Recorded + Forecast PM2.5"}
     qp_layer = qp_layer_map.get(_qp_get("layer", ""), "")
     if "display_choice" not in st.session_state or st.session_state.display_choice not in layer_options:
         st.session_state.display_choice = qp_layer if qp_layer in layer_options else layer_options[0]
@@ -2506,7 +2549,7 @@ def main() -> None:
         on_change=_sync_from_sidebar_layer,
     )
     display_choice = st.session_state.display_choice
-    is_pm_layer = display_choice == "Actual PM2.5"
+    is_pm_layer = display_choice == "Recorded + Forecast PM2.5"
 
     st.sidebar.selectbox(
         "Forecast horizon",
@@ -2596,7 +2639,28 @@ def main() -> None:
     available_dates = sorted(daily_lookup.keys())
 
     # Sync selected_day from URL ?day= (set when user clicks a heatmap square) or fallback default
-    default_day = date(2026, 9, 1) if date(2026, 9, 1) in daily_lookup else available_dates[-1]
+    default_day = available_dates[-1]
+
+    # Latest forecast issue hour: its 24/48/72 h targets fill days that have no recorded PM2.5 yet.
+    forecast_cells: dict[date, dict[str, Any]] = {}
+    if is_pm_layer and replay_df is not None and not replay_df.empty:
+        latest = replay_df.iloc[-1]
+        issued = latest["issue_ts"]
+        for h in HORIZONS:
+            target = issued + pd.Timedelta(hours=h)
+            cls = latest[f"Logistic Regression {h}h"]
+            if target.date() in daily_lookup or cls not in CLASS_TO_CODE:
+                continue
+            forecast_cells[target.date()] = {
+                "is_forecast": True,
+                "z": CLASS_TO_CODE[cls] + 1,
+                "tip_date": target.strftime("%a, %b %d, %Y"),
+                "tip_status": f"Forecast {html.escape(cls)}",
+                "tip_public": (
+                    f'<div class="hm-tip-line">{h}-hour forecast for {target:%H:%M}, issued {issued:%b %d, %H:%M}</div>'
+                    '<div class="hm-tip-note">Predicted class only; the model does not output a PM2.5 value.</div>'
+                ),
+            }
     qp_day_str = _qp_get("day", "")
     qp_day: date | None = None
     if qp_day_str:
@@ -2691,8 +2755,8 @@ def main() -> None:
         link_params["aud"] = st.session_state.audience_choice
 
     render_yearly_heatmap_card(
-        daily_lookup=daily_lookup,
-        years=years_to_show,
+        daily_lookup={**forecast_cells, **daily_lookup},
+        years=sorted(set(years_to_show) | {d.year for d in forecast_cells}),
         layer=effective_layer,
         palette_name=palette_name,
         horizon=horizon,
