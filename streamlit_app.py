@@ -1,8 +1,8 @@
-"""AQI Watch: Yearly Calendar-Strip Heatmap Web App (Blue & White Theme).
+"""AQI Watch: Interactive Yearly Calendar-Strip Heatmap Web App (Light & Dark Mode).
 
-Interactive Streamlit web application showing 24 to 72-hour PM2.5 risk
-forecasts and daily PM2.5 levels for Ortigas station, Mandaluyong City
-(OpenAQ location 3015285) using stacked yearly Mon-Sun calendar heatmaps.
+Streamlit web application showing 24 to 72-hour PM2.5 risk forecasts and daily
+PM2.5 levels for Ortigas station, Mandaluyong City (OpenAQ location 3015285)
+using stacked yearly Mon-Sun calendar heatmaps.
 Designed for residents, schools, and local government.
 
 Reads exported CSV outputs from the AQI Watch notebook pipeline, or launches
@@ -24,6 +24,7 @@ import os
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import numpy as np
 import pandas as pd
@@ -31,18 +32,101 @@ import plotly.graph_objects as go
 import streamlit as st
 
 # ---------------------------------------------------------------------------
-# Brand palette (Blue & White AQI Watch identity)
+# Brand accents & Light / Dark theme tokens
 # ---------------------------------------------------------------------------
 
-NAVY = "#082047"
-NAVY_DEEP = "#04122B"
 STEEL = "#4A7EC7"
 ELECTRIC = "#2563EB"
 CYAN_GLOW = "#38BDF8"
-PAGE_BG = "#F3F7FD"
-MUTED = "#4D6484"
-BORDER = "rgba(74, 126, 199, 0.22)"
-EMPTY_CELL = "#EFF2F6"
+
+THEMES: dict[str, dict[str, str]] = {
+    "light": {
+        "name": "light",
+        "page_bg": "#F2F6FC",
+        "glow_1": "rgba(56, 189, 248, 0.16)",
+        "glow_2": "rgba(74, 126, 199, 0.18)",
+        "glow_3": "rgba(37, 99, 235, 0.08)",
+        "dot_color": "rgba(74, 126, 199, 0.14)",
+        "sidebar_bg": "linear-gradient(180deg, rgba(234, 243, 255, 0.96) 0%, rgba(247, 250, 255, 0.98) 100%)",
+        "hero_bg": "linear-gradient(135deg, rgba(255, 255, 255, 0.94) 0%, rgba(235, 244, 255, 0.90) 100%)",
+        "card_bg": "rgba(255, 255, 255, 0.92)",
+        "card_solid": "#FFFFFF",
+        "card_hover_shadow": "0 12px 28px rgba(37, 99, 235, 0.14)",
+        "card_shadow": "0 10px 30px rgba(8, 32, 71, 0.07)",
+        "text_primary": "#082047",
+        "text_strong": "#04122B",
+        "text_muted": "#4D6484",
+        "title_grad": "linear-gradient(135deg, #04122B 0%, #082047 52%, #3B82F6 100%)",
+        "pill_bg": "rgba(74, 126, 199, 0.13)",
+        "pill_border": "rgba(74, 126, 199, 0.30)",
+        "border": "rgba(74, 126, 199, 0.24)",
+        "border_strong": "rgba(37, 99, 235, 0.45)",
+        "btn_bg": "rgba(255, 255, 255, 0.94)",
+        "btn_text": "#082047",
+        "btn_border": "rgba(74, 126, 199, 0.36)",
+        "empty_cell": "#E9EEF5",
+        "empty_text": "#8295B0",
+        "cell_hover_ring": "#04122B",
+        "selected_ring": "#2563EB",
+        "selected_glow": "rgba(37, 99, 235, 0.55)",
+        "tip_bg": "rgba(4, 18, 43, 0.96)",
+        "tip_border": "rgba(56, 189, 248, 0.45)",
+        "tip_text": "#F8FAFC",
+        "tip_sub": "#CBD5E1",
+        "tip_status": "#E0F2FE",
+        "plot_grid": "rgba(74, 126, 199, 0.15)",
+        "plot_band_good": "rgba(56, 189, 248, 0.06)",
+        "plot_band_fair": "rgba(245, 176, 65, 0.08)",
+        "plot_band_unh": "rgba(192, 57, 43, 0.07)",
+        "input_bg": "#FFFFFF",
+        "input_text": "#082047",
+        "divider": "rgba(74, 126, 199, 0.16)",
+        "swatch_border": "rgba(8, 32, 71, 0.16)",
+    },
+    "dark": {
+        "name": "dark",
+        "page_bg": "#050B18",
+        "glow_1": "rgba(56, 189, 248, 0.14)",
+        "glow_2": "rgba(37, 99, 235, 0.18)",
+        "glow_3": "rgba(14, 165, 233, 0.09)",
+        "dot_color": "rgba(148, 163, 184, 0.11)",
+        "sidebar_bg": "linear-gradient(180deg, rgba(8, 17, 36, 0.97) 0%, rgba(11, 22, 46, 0.98) 100%)",
+        "hero_bg": "linear-gradient(135deg, rgba(13, 27, 56, 0.92) 0%, rgba(8, 18, 38, 0.94) 100%)",
+        "card_bg": "rgba(12, 24, 50, 0.86)",
+        "card_solid": "#0B1730",
+        "card_hover_shadow": "0 14px 32px rgba(56, 189, 248, 0.14)",
+        "card_shadow": "0 14px 38px rgba(0, 0, 0, 0.45)",
+        "text_primary": "#EAF2FF",
+        "text_strong": "#FFFFFF",
+        "text_muted": "#94A8C7",
+        "title_grad": "linear-gradient(135deg, #FFFFFF 0%, #BAE6FD 52%, #38BDF8 100%)",
+        "pill_bg": "rgba(56, 189, 248, 0.12)",
+        "pill_border": "rgba(56, 189, 248, 0.34)",
+        "border": "rgba(56, 189, 248, 0.18)",
+        "border_strong": "rgba(56, 189, 248, 0.52)",
+        "btn_bg": "rgba(15, 31, 64, 0.92)",
+        "btn_text": "#EAF2FF",
+        "btn_border": "rgba(56, 189, 248, 0.30)",
+        "empty_cell": "#15233D",
+        "empty_text": "#647A9D",
+        "cell_hover_ring": "#38BDF8",
+        "selected_ring": "#38BDF8",
+        "selected_glow": "rgba(56, 189, 248, 0.72)",
+        "tip_bg": "rgba(3, 10, 24, 0.98)",
+        "tip_border": "rgba(56, 189, 248, 0.58)",
+        "tip_text": "#F8FAFC",
+        "tip_sub": "#CBD5E1",
+        "tip_status": "#7DD3FC",
+        "plot_grid": "rgba(148, 163, 184, 0.14)",
+        "plot_band_good": "rgba(56, 189, 248, 0.05)",
+        "plot_band_fair": "rgba(245, 176, 65, 0.08)",
+        "plot_band_unh": "rgba(239, 68, 68, 0.09)",
+        "input_bg": "#0E1D3A",
+        "input_text": "#EAF2FF",
+        "divider": "rgba(56, 189, 248, 0.16)",
+        "swatch_border": "rgba(255, 255, 255, 0.22)",
+    },
+}
 
 # ---------------------------------------------------------------------------
 # Domain constants (DENR DAO 2020-14)
@@ -56,12 +140,11 @@ VOTER_COLS = ["Linear SVM", "Nearest centroid", "LightGBM"]
 HORIZONS = [24, 48, 72]
 WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
-# Continuous color stops: (value_ug_m3, (r, g, b))
 CONTINUOUS_STOPS: dict[str, list[tuple[float, tuple[int, int, int]]]] = {
     "Blue-to-Red (DENR)": [
-        (0.0, (226, 241, 252)),
-        (10.0, (148, 210, 247)),
-        (18.0, (56, 165, 232)),
+        (0.0, (214, 236, 252)),
+        (10.0, (125, 202, 245)),
+        (18.0, (50, 160, 230)),
         (24.5, (14, 118, 188)),
         (25.5, (250, 224, 112)),
         (31.0, (245, 166, 35)),
@@ -70,17 +153,17 @@ CONTINUOUS_STOPS: dict[str, list[tuple[float, tuple[int, int, int]]]] = {
         (58.0, (118, 12, 18)),
     ],
     "Blue & white scale": [
-        (0.0, (235, 243, 255)),
-        (15.0, (186, 214, 250)),
-        (25.0, (107, 158, 224)),
+        (0.0, (226, 238, 255)),
+        (15.0, (168, 205, 250)),
+        (25.0, (92, 148, 224)),
         (35.0, (37, 99, 235)),
-        (48.0, (11, 42, 91)),
-        (58.0, (4, 18, 43)),
+        (48.0, (20, 62, 130)),
+        (58.0, (8, 32, 71)),
     ],
     "Classic DENR (Green-Red)": [
-        (0.0, (218, 247, 232)),
-        (15.0, (110, 218, 165)),
-        (24.5, (26, 158, 108)),
+        (0.0, (204, 245, 224)),
+        (15.0, (98, 212, 156)),
+        (24.5, (24, 156, 106)),
         (25.5, (253, 228, 132)),
         (34.5, (238, 155, 28)),
         (35.5, (228, 86, 65)),
@@ -88,64 +171,63 @@ CONTINUOUS_STOPS: dict[str, list[tuple[float, tuple[int, int, int]]]] = {
     ],
 }
 
-# Discrete palettes: code -> (legend_label, hex_bg, hex_fg)
 DISCRETE_PALETTES: dict[str, dict[str, dict[int, tuple[str, str, str]]]] = {
     "Blue-to-Red (DENR)": {
         "3class": {
-            0: ("No data", EMPTY_CELL, "#8B9EB8"),
+            0: ("No data", "#E9EEF5", "#8295B0"),
             1: ("Good (0 to 25 ug/m3)", "#38A5E8", "#FFFFFF"),
             2: ("Fair (25.1 to 35 ug/m3)", "#F5B041", "#1B2631"),
             3: ("Unhealthy+ (> 35 ug/m3)", "#C0392B", "#FFFFFF"),
         },
         "combined": {
-            0: ("No data", EMPTY_CELL, "#8B9EB8"),
+            0: ("No data", "#E9EEF5", "#8295B0"),
             1: ("Good (0 to 25 ug/m3)", "#38A5E8", "#FFFFFF"),
             2: ("Fair (25.1 to 35 ug/m3)", "#F5B041", "#1B2631"),
             3: ("Unhealthy+ (> 35 ug/m3)", "#D35400", "#FFFFFF"),
             4: ("24h ensemble warning (>= 2/3)", "#8E1616", "#FFFFFF"),
         },
         "warning": {
-            0: ("No data", EMPTY_CELL, "#8B9EB8"),
+            0: ("No data", "#E9EEF5", "#8295B0"),
             1: ("No warning (< 2/3 votes)", "#38A5E8", "#FFFFFF"),
             2: ("Warning flagged (>= 2/3)", "#8E1616", "#FFFFFF"),
         },
     },
     "Blue & white scale": {
         "3class": {
-            0: ("No data", EMPTY_CELL, "#8B9EB8"),
-            1: ("Good (0 to 25 ug/m3)", "#CFE2FA", "#082047"),
-            2: ("Fair (25.1 to 35 ug/m3)", "#4A7EC7", "#FFFFFF"),
-            3: ("Unhealthy+ (> 35 ug/m3)", "#082047", "#FFFFFF"),
+            0: ("No data", "#E9EEF5", "#8295B0"),
+            1: ("Good (0 to 25 ug/m3)", "#93C5FD", "#082047"),
+            2: ("Fair (25.1 to 35 ug/m3)", "#3B82F6", "#FFFFFF"),
+            3: ("Unhealthy+ (> 35 ug/m3)", "#1E3A8A", "#FFFFFF"),
         },
         "combined": {
-            0: ("No data", EMPTY_CELL, "#8B9EB8"),
-            1: ("Good (0 to 25 ug/m3)", "#CFE2FA", "#082047"),
-            2: ("Fair (25.1 to 35 ug/m3)", "#4A7EC7", "#FFFFFF"),
-            3: ("Unhealthy+ (> 35 ug/m3)", "#1A4782", "#FFFFFF"),
-            4: ("24h ensemble warning (>= 2/3)", "#04122B", "#FFFFFF"),
+            0: ("No data", "#E9EEF5", "#8295B0"),
+            1: ("Good (0 to 25 ug/m3)", "#93C5FD", "#082047"),
+            2: ("Fair (25.1 to 35 ug/m3)", "#3B82F6", "#FFFFFF"),
+            3: ("Unhealthy+ (> 35 ug/m3)", "#1D4ED8", "#FFFFFF"),
+            4: ("24h ensemble warning (>= 2/3)", "#0F265C", "#FFFFFF"),
         },
         "warning": {
-            0: ("No data", EMPTY_CELL, "#8B9EB8"),
-            1: ("No warning (< 2/3 votes)", "#CFE2FA", "#082047"),
-            2: ("Warning flagged (>= 2/3)", "#082047", "#FFFFFF"),
+            0: ("No data", "#E9EEF5", "#8295B0"),
+            1: ("No warning (< 2/3 votes)", "#93C5FD", "#082047"),
+            2: ("Warning flagged (>= 2/3)", "#0F265C", "#FFFFFF"),
         },
     },
     "Classic DENR (Green-Red)": {
         "3class": {
-            0: ("No data", EMPTY_CELL, "#8B9EB8"),
+            0: ("No data", "#E9EEF5", "#8295B0"),
             1: ("Good (0 to 25 ug/m3)", "#2F9E73", "#FFFFFF"),
             2: ("Fair (25.1 to 35 ug/m3)", "#F2B632", "#1A2530"),
             3: ("Unhealthy+ (> 35 ug/m3)", "#C93B32", "#FFFFFF"),
         },
         "combined": {
-            0: ("No data", EMPTY_CELL, "#8B9EB8"),
+            0: ("No data", "#E9EEF5", "#8295B0"),
             1: ("Good (0 to 25 ug/m3)", "#2F9E73", "#FFFFFF"),
             2: ("Fair (25.1 to 35 ug/m3)", "#F2B632", "#1A2530"),
             3: ("Unhealthy+ (> 35 ug/m3)", "#D9532F", "#FFFFFF"),
             4: ("24h ensemble warning (>= 2/3)", "#8B1A1A", "#FFFFFF"),
         },
         "warning": {
-            0: ("No data", EMPTY_CELL, "#8B9EB8"),
+            0: ("No data", "#E9EEF5", "#8295B0"),
             1: ("No warning (< 2/3 votes)", "#2F9E73", "#FFFFFF"),
             2: ("Warning flagged (>= 2/3)", "#8B1A1A", "#FFFFFF"),
         },
@@ -190,10 +272,24 @@ ADVISORIES: dict[str, dict[str, str]] = {
     },
 }
 
+SHORT_TIPS: dict[str, str] = {
+    "Good": "Safe for routine outdoor activities.",
+    "Fair": "Sensitive groups should pace outdoor exertion.",
+    "Unhealthy or worse": "Limit prolonged outdoor exposure.",
+    "24h ensemble warning": "Early watch: plan for possible poor air.",
+    "Warning flagged": "Early watch: plan for possible poor air.",
+    "No warning": "No warning watch active.",
+    "No data": "No data available.",
+}
+
 
 # ---------------------------------------------------------------------------
-# Color interpolation & HTML helpers
+# Color, theme & HTML helpers
 # ---------------------------------------------------------------------------
+
+
+def get_theme(dark_mode: bool) -> dict[str, str]:
+    return THEMES["dark"] if dark_mode else THEMES["light"]
 
 
 def _html_block(markup: str) -> None:
@@ -202,10 +298,9 @@ def _html_block(markup: str) -> None:
     st.markdown(cleaned, unsafe_allow_html=True)
 
 
-def value_to_hex(val: float, palette_name: str) -> str:
-    """Linearly interpolate a continuous PM2.5 value to a hex color."""
+def value_to_hex(val: float, palette_name: str, empty_hex: str) -> str:
     if pd.isna(val):
-        return EMPTY_CELL
+        return empty_hex
     stops = CONTINUOUS_STOPS[palette_name]
     if val <= stops[0][0]:
         r, g, b = stops[0][1]
@@ -225,35 +320,37 @@ def value_to_hex(val: float, palette_name: str) -> str:
 
 
 def css_gradient_for(palette_name: str) -> str:
-    """Build a CSS linear-gradient string matching the continuous stops."""
     stops = CONTINUOUS_STOPS[palette_name]
     lo, hi = stops[0][0], stops[-1][0]
-    parts = []
-    for v, (r, g, b) in stops:
-        pct = (v - lo) / max(hi - lo, 1e-9) * 100.0
-        parts.append(f"rgb({r},{g},{b}) {pct:.1f}%")
+    parts = [
+        f"rgb({r},{g},{b}) {(v - lo) / max(hi - lo, 1e-9) * 100.0:.1f}%"
+        for v, (r, g, b) in stops
+    ]
     return f"linear-gradient(90deg, {', '.join(parts)})"
 
 
-def active_discrete_palette(layer: str, palette_name: str) -> dict[int, tuple[str, str, str]]:
+def active_discrete_palette(
+    layer: str, palette_name: str, theme: dict[str, str]
+) -> dict[int, tuple[str, str, str]]:
     group = DISCRETE_PALETTES[palette_name]
     if layer == "Combined (LR + 24h warning)":
-        return group["combined"]
-    if layer == "24h warning ensemble":
-        return group["warning"]
-    return group["3class"]
+        raw = dict(group["combined"])
+    elif layer == "24h warning ensemble":
+        raw = dict(group["warning"])
+    else:
+        raw = dict(group["3class"])
+    raw[0] = ("No data", theme["empty_cell"], theme["empty_text"])
+    return raw
 
 
 def contrast_text(hex_color: str) -> str:
-    """Return dark navy or white for readable text over a hex background."""
     h = hex_color.lstrip("#")
     r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
     lum = 0.299 * r + 0.587 * g + 0.114 * b
-    return NAVY if lum > 158 else "#FFFFFF"
+    return "#082047" if lum > 158 else "#FFFFFF"
 
 
 def stretch_kwargs() -> dict[str, Any]:
-    """Return the non-deprecated full-width kwarg for the installed Streamlit version."""
     ver_parts = []
     for part in getattr(st, "__version__", "1.0").split(".")[:2]:
         digits = "".join(ch for ch in part if ch.isdigit())
@@ -264,24 +361,92 @@ def stretch_kwargs() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Theme CSS & Hero
+# Dynamic Light / Dark CSS injection
 # ---------------------------------------------------------------------------
 
 
-def inject_theme_css() -> None:
-    """Apply the fluid blue-and-white glassmorphism theme."""
+def inject_theme_css(theme: dict[str, str], sidebar_hidden: bool) -> None:
+    """Apply the responsive futuristic glassmorphism stylesheet for light or dark mode."""
+    t = theme
+    is_dark = t["name"] == "dark"
+    dark_widget_css = ""
+    if is_dark:
+        dark_widget_css = f"""
+        header[data-testid="stHeader"] {{
+            background: rgba(5, 11, 24, 0.72) !important;
+            backdrop-filter: blur(12px);
+        }}
+        .stApp p, .stApp span, .stApp label, .stApp li,
+        .stApp div[data-testid="stMarkdownContainer"] {{
+            color: {t["text_primary"]};
+        }}
+        .stApp [data-testid="stCaptionContainer"] p {{
+            color: {t["text_muted"]} !important;
+        }}
+        .stSelectbox [data-baseweb="select"] > div,
+        .stMultiSelect [data-baseweb="select"] > div,
+        .stTextInput input,
+        .stDateInput input {{
+            background-color: {t["input_bg"]} !important;
+            color: {t["input_text"]} !important;
+            border-color: {t["border"]} !important;
+            border-radius: 10px !important;
+        }}
+        div[data-baseweb="popover"],
+        ul[data-baseweb="menu"] {{
+            background-color: #0B1730 !important;
+            color: #EAF2FF !important;
+            border: 1px solid rgba(56, 189, 248, 0.28) !important;
+        }}
+        ul[data-baseweb="menu"] li:hover {{
+            background-color: rgba(56, 189, 248, 0.16) !important;
+        }}
+        details[data-testid="stExpander"] {{
+            background: {t["card_bg"]} !important;
+            border: 1px solid {t["border"]} !important;
+            border-radius: 14px !important;
+        }}
+        details[data-testid="stExpander"] summary {{
+            color: {t["text_primary"]} !important;
+        }}
+        [data-testid="stFileUploaderDropzone"] {{
+            background: {t["input_bg"]} !important;
+            border-color: {t["border"]} !important;
+            color: {t["text_primary"]} !important;
+        }}
+        """
+
+    hide_sidebar_css = ""
+    if sidebar_hidden:
+        hide_sidebar_css = """
+        section[data-testid="stSidebar"],
+        div[data-testid="stSidebarResizeHandle"],
+        [data-testid="stExpandSidebarButton"],
+        [data-testid="collapsedControl"],
+        [data-testid="stSidebarCollapsedControl"] {
+            display: none !important;
+        }
+        .block-container {
+            max-width: 1380px !important;
+        }
+        """
+
     st.markdown(
         f"""
         <style>
         @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@700&family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap');
 
         @keyframes fadeSlideUp {{
-            from {{ opacity: 0; transform: translateY(8px); }}
+            from {{ opacity: 0; transform: translateY(10px); }}
             to {{ opacity: 1; transform: translateY(0); }}
         }}
         @keyframes pulseBeacon {{
-            0%, 100% {{ transform: scale(1); box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.65); }}
-            50% {{ transform: scale(1.16); box-shadow: 0 0 0 6px rgba(56, 189, 248, 0); }}
+            0%, 100% {{ transform: scale(1); box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.70); }}
+            50% {{ transform: scale(1.18); box-shadow: 0 0 0 7px rgba(56, 189, 248, 0); }}
+        }}
+        @keyframes pulseSelected {{
+            0%, 100% {{ box-shadow: 0 0 0 0 {t["selected_glow"]}; }}
+            50% {{ box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.08); }}
         }}
         @keyframes gradientShift {{
             0% {{ background-position: 0% 50%; }}
@@ -290,45 +455,116 @@ def inject_theme_css() -> None:
         }}
 
         .stApp {{
-            background-color: {PAGE_BG};
+            background-color: {t["page_bg"]};
             background-image:
-                radial-gradient(circle at 10% 8%, rgba(56, 189, 248, 0.14), transparent 34%),
-                radial-gradient(circle at 90% 12%, rgba(74, 126, 199, 0.16), transparent 36%),
-                radial-gradient(rgba(74, 126, 199, 0.12) 1.2px, transparent 1.2px);
-            background-size: 100% 100%, 100% 100%, 24px 24px;
+                radial-gradient(circle at 10% 6%, {t["glow_1"]}, transparent 34%),
+                radial-gradient(circle at 90% 10%, {t["glow_2"]}, transparent 36%),
+                radial-gradient(circle at 50% 96%, {t["glow_3"]}, transparent 42%),
+                radial-gradient({t["dot_color"]} 1.2px, transparent 1.2px);
+            background-size: 100% 100%, 100% 100%, 100% 100%, 24px 24px;
             background-attachment: fixed;
-            color: {NAVY};
+            color: {t["text_primary"]};
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            transition: background-color 0.25s ease, color 0.25s ease;
         }}
 
         section[data-testid="stSidebar"] {{
-            background: linear-gradient(180deg, rgba(235, 243, 255, 0.95) 0%, rgba(247, 250, 255, 0.97) 100%);
-            border-right: 1px solid {BORDER};
+            background: {t["sidebar_bg"]};
+            backdrop-filter: blur(16px);
+            border-right: 1px solid {t["border"]};
         }}
         section[data-testid="stSidebar"] h1,
         section[data-testid="stSidebar"] h2,
         section[data-testid="stSidebar"] h3,
         section[data-testid="stSidebar"] label {{
-            color: {NAVY} !important;
+            color: {t["text_primary"]} !important;
+        }}
+
+        [data-testid="stSidebarCollapseButton"],
+        [data-testid="stExpandSidebarButton"],
+        [data-testid="collapsedControl"],
+        [data-testid="stSidebarCollapsedControl"] {{
+            opacity: 1 !important;
+            visibility: visible !important;
+        }}
+        [data-testid="stSidebarCollapseButton"] button,
+        [data-testid="stExpandSidebarButton"] button,
+        [data-testid="collapsedControl"] button,
+        [data-testid="stSidebarCollapsedControl"] button {{
+            background: {t["btn_bg"]} !important;
+            color: {t["btn_text"]} !important;
+            border: 1px solid {t["btn_border"]} !important;
+            border-radius: 10px !important;
+            box-shadow: 0 2px 8px rgba(8, 32, 71, 0.10) !important;
+        }}
+
+        .stButton > button {{
+            background: {t["btn_bg"]};
+            color: {t["btn_text"]};
+            border: 1px solid {t["btn_border"]};
+            border-radius: 10px;
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 12.2px;
+            font-weight: 600;
+            padding: 0.38rem 0.78rem;
+            box-shadow: 0 3px 10px rgba(8, 32, 71, 0.06);
+            transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+                        box-shadow 0.16s ease, background 0.16s ease,
+                        color 0.16s ease, border-color 0.16s ease;
+        }}
+        .stButton > button:hover {{
+            background: linear-gradient(90deg, {STEEL}, {ELECTRIC});
+            color: #FFFFFF !important;
+            border-color: transparent;
+            transform: translateY(-1px);
+            box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28);
+        }}
+        .stButton > button:disabled {{
+            opacity: 0.42;
+            transform: none;
+            box-shadow: none;
+        }}
+        .stButton > button[kind="primary"] {{
+            background: linear-gradient(90deg, {STEEL}, {ELECTRIC});
+            color: #FFFFFF !important;
+            border-color: transparent;
+            box-shadow: 0 5px 14px rgba(37, 99, 235, 0.28);
+        }}
+
+        /* Segmented horizontal radios in main area */
+        div[data-testid="stHorizontalBlock"] div[role="radiogroup"] {{
+            gap: 6px;
+        }}
+        div[data-testid="stHorizontalBlock"] div[role="radiogroup"] label {{
+            background: {t["btn_bg"]};
+            border: 1px solid {t["border"]};
+            border-radius: 999px;
+            padding: 4px 12px;
+            transition: all 0.16s ease;
+        }}
+        div[data-testid="stHorizontalBlock"] div[role="radiogroup"] label:hover {{
+            border-color: {t["border_strong"]};
+            transform: translateY(-1px);
         }}
 
         .block-container {{
-            padding-top: 1.25rem;
+            padding-top: 1.0rem;
             padding-bottom: 2.8rem;
             max-width: 1260px;
+            transition: max-width 0.25s ease;
         }}
 
         /* Hero banner */
         .hero-shell {{
             position: relative;
             overflow: hidden;
-            background: linear-gradient(135deg, rgba(255,255,255,0.95) 0%, rgba(238,245,255,0.90) 100%);
-            backdrop-filter: blur(14px);
-            border: 1px solid rgba(74, 126, 199, 0.26);
+            background: {t["hero_bg"]};
+            backdrop-filter: blur(18px);
+            border: 1px solid {t["border"]};
             border-radius: 24px;
-            padding: 20px 28px 22px 28px;
-            margin-bottom: 16px;
-            box-shadow: 0 14px 34px rgba(8, 32, 71, 0.07);
+            padding: 18px 28px 20px 28px;
+            margin: 6px 0 14px 0;
+            box-shadow: {t["card_shadow"]};
             animation: fadeSlideUp 0.4s ease-out;
         }}
         .hero-shell::before {{
@@ -339,7 +575,7 @@ def inject_theme_css() -> None:
             width: 210px;
             height: 210px;
             border-radius: 50%;
-            background-image: radial-gradient(rgba(74, 126, 199, 0.30) 2.2px, transparent 2.2px);
+            background-image: radial-gradient(rgba(56, 189, 248, 0.30) 2.2px, transparent 2.2px);
             background-size: 11px 11px;
             mask-image: radial-gradient(circle, black 38%, transparent 72%);
             -webkit-mask-image: radial-gradient(circle, black 38%, transparent 72%);
@@ -353,7 +589,7 @@ def inject_theme_css() -> None:
             width: 220px;
             height: 220px;
             border-radius: 50%;
-            background-image: radial-gradient(rgba(37, 99, 235, 0.26) 2.2px, transparent 2.2px);
+            background-image: radial-gradient(rgba(37, 99, 235, 0.28) 2.2px, transparent 2.2px);
             background-size: 11px 11px;
             mask-image: radial-gradient(circle, black 38%, transparent 72%);
             -webkit-mask-image: radial-gradient(circle, black 38%, transparent 72%);
@@ -367,15 +603,15 @@ def inject_theme_css() -> None:
             align-items: center;
             flex-wrap: wrap;
             gap: 8px;
-            margin-bottom: 6px;
+            margin-bottom: 4px;
         }}
         .hero-pill {{
             display: inline-flex;
             align-items: center;
             gap: 7px;
-            background: rgba(74, 126, 199, 0.13);
-            color: {NAVY};
-            border: 1px solid rgba(74, 126, 199, 0.30);
+            background: {t["pill_bg"]};
+            color: {t["text_primary"]};
+            border: 1px solid {t["pill_border"]};
             font-family: 'Space Grotesk', sans-serif;
             font-size: 11px;
             font-weight: 600;
@@ -386,9 +622,9 @@ def inject_theme_css() -> None:
         }}
         .hero-pill-solid {{
             background: linear-gradient(90deg, {STEEL}, {ELECTRIC});
-            color: #FFFFFF;
+            color: #FFFFFF !important;
             border: none;
-            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.24);
+            box-shadow: 0 4px 14px rgba(37, 99, 235, 0.30);
         }}
         .status-dot {{
             width: 7px;
@@ -405,35 +641,36 @@ def inject_theme_css() -> None:
         }}
         .hero-title {{
             font-family: 'Oswald', Impact, sans-serif;
-            font-size: clamp(40px, 5.8vw, 66px);
+            font-size: clamp(38px, 5.4vw, 62px);
             font-weight: 700;
-            letter-spacing: 2px;
+            letter-spacing: 2.2px;
             line-height: 0.94;
             margin: 0;
-            background: linear-gradient(135deg, {NAVY_DEEP} 0%, {NAVY} 55%, {STEEL} 100%);
+            background: {t["title_grad"]};
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
             text-transform: uppercase;
         }}
         .hero-ribbon {{
             display: inline-block;
-            margin-top: 10px;
-            padding: 7px 20px;
+            margin-top: 9px;
+            padding: 6px 20px;
             border-radius: 10px;
-            background: linear-gradient(90deg, {NAVY}, {STEEL}, {ELECTRIC});
-            background-size: 200% 200%;
-            animation: gradientShift 9s ease infinite;
-            color: #FFFFFF;
+            background: linear-gradient(90deg, #082047, {STEEL}, {ELECTRIC}, #0EA5E9);
+            background-size: 240% 240%;
+            animation: gradientShift 8s ease infinite;
+            color: #FFFFFF !important;
             font-family: 'Space Grotesk', sans-serif;
             font-size: 11.5px;
             font-weight: 600;
             letter-spacing: 0.9px;
             text-transform: uppercase;
+            box-shadow: 0 6px 18px rgba(37, 99, 235, 0.22);
         }}
         .hero-meta {{
             margin-top: 8px;
             font-size: 12.5px;
-            color: {MUTED};
+            color: {t["text_muted"]};
         }}
 
         /* KPI cards */
@@ -441,59 +678,80 @@ def inject_theme_css() -> None:
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
             gap: 11px;
-            margin: 8px 0 14px 0;
+            margin: 6px 0 14px 0;
+            animation: fadeSlideUp 0.45s ease-out;
         }}
         .kpi-card {{
-            background: rgba(255, 255, 255, 0.92);
-            border: 1px solid {BORDER};
-            border-radius: 14px;
-            padding: 12px 16px;
-            box-shadow: 0 3px 12px rgba(8, 32, 71, 0.04);
-            transition: transform 0.2s ease, box-shadow 0.2s ease;
+            position: relative;
+            overflow: hidden;
+            background: {t["card_bg"]};
+            backdrop-filter: blur(12px);
+            border: 1px solid {t["border"]};
+            border-radius: 15px;
+            padding: 13px 16px;
+            box-shadow: 0 4px 14px rgba(8, 32, 71, 0.05);
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+                        box-shadow 0.22s ease, border-color 0.22s ease;
+        }}
+        .kpi-card::before {{
+            content: "";
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, {STEEL}, {CYAN_GLOW});
+            opacity: 0.55;
+            transition: opacity 0.2s ease;
         }}
         .kpi-card:hover {{
-            transform: translateY(-2px);
-            box-shadow: 0 8px 20px rgba(37, 99, 235, 0.11);
+            transform: translateY(-3px);
+            box-shadow: {t["card_hover_shadow"]};
+            border-color: {t["border_strong"]};
+        }}
+        .kpi-card:hover::before {{
+            opacity: 1;
         }}
         .kpi-label {{
             font-size: 10.5px;
             font-weight: 700;
             text-transform: uppercase;
-            letter-spacing: 0.7px;
-            color: {MUTED};
+            letter-spacing: 0.75px;
+            color: {t["text_muted"]};
         }}
         .kpi-value {{
             font-family: 'Space Grotesk', sans-serif;
             font-size: 26px;
             font-weight: 700;
-            color: {NAVY};
+            color: {t["text_strong"]};
             line-height: 1.18;
             margin-top: 3px;
         }}
         .kpi-sub {{
             font-size: 11px;
-            color: {MUTED};
-            margin-top: 1px;
+            color: {t["text_muted"]};
+            margin-top: 2px;
         }}
 
-        /* Yearly calendar-strip heatmap card (matches reference format) */
+        /* Yearly calendar-strip heatmap card */
         .hm-card {{
-            background: #FFFFFF;
-            border: 1px solid rgba(74, 126, 199, 0.24);
+            background: {t["card_solid"]};
+            border: 1px solid {t["border"]};
             border-radius: 20px;
-            padding: 24px 28px 20px 28px;
-            box-shadow: 0 14px 36px rgba(8, 32, 71, 0.07);
-            animation: fadeSlideUp 0.35s ease-out;
-            margin-bottom: 12px;
+            padding: 22px 26px 18px 26px;
+            box-shadow: {t["card_shadow"]};
+            animation: fadeSlideUp 0.5s ease-out;
+            margin-bottom: 14px;
+            transition: background-color 0.25s ease, border-color 0.25s ease;
         }}
         .hm-header {{
-            margin-bottom: 18px;
+            margin-bottom: 16px;
         }}
         .hm-title {{
             font-family: 'Space Grotesk', sans-serif !important;
-            font-size: 22px !important;
+            font-size: 21px !important;
             font-weight: 700 !important;
-            color: {NAVY} !important;
+            color: {t["text_strong"]} !important;
             margin: 0 0 6px 0 !important;
             padding: 0 !important;
             line-height: 1.2 !important;
@@ -505,8 +763,8 @@ def inject_theme_css() -> None:
             gap: 20px;
         }}
         .hm-subtitle {{
-            font-size: 13px;
-            color: {MUTED};
+            font-size: 12.8px;
+            color: {t["text_muted"]};
             margin: 0;
             flex: 1 1 auto;
             min-width: 0;
@@ -519,16 +777,16 @@ def inject_theme_css() -> None:
             box-sizing: border-box;
         }}
         .cbar-title {{
-            font-size: 12px;
+            font-size: 11.5px;
             font-weight: 700;
-            color: {NAVY};
+            color: {t["text_primary"]};
             margin-bottom: 5px;
             text-align: center;
         }}
         .cbar-track {{
-            height: 14px;
-            border-radius: 3px;
-            border: 1px solid rgba(8, 32, 71, 0.14);
+            height: 13px;
+            border-radius: 4px;
+            border: 1px solid {t["swatch_border"]};
             width: 100%;
         }}
         .cbar-ticks {{
@@ -536,7 +794,7 @@ def inject_theme_css() -> None:
             height: 28px;
             margin-top: 3px;
             font-size: 10px;
-            color: {MUTED};
+            color: {t["text_muted"]};
             line-height: 1.15;
         }}
         .cbar-tick {{
@@ -550,7 +808,7 @@ def inject_theme_css() -> None:
             display: block;
             width: 1px;
             height: 4px;
-            background: {MUTED};
+            background: {t["text_muted"]};
             margin: 0 auto 2px auto;
         }}
         .dleg-wrap {{
@@ -565,15 +823,15 @@ def inject_theme_css() -> None:
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            font-size: 12px;
+            font-size: 11.8px;
             font-weight: 500;
-            color: {NAVY};
+            color: {t["text_primary"]};
         }}
         .dleg-swatch {{
-            width: 14px;
-            height: 14px;
-            border-radius: 2px;
-            border: 1px solid rgba(8, 32, 71, 0.14);
+            width: 13px;
+            height: 13px;
+            border-radius: 3px;
+            border: 1px solid {t["swatch_border"]};
             display: inline-block;
         }}
 
@@ -589,7 +847,7 @@ def inject_theme_css() -> None:
         .hm-year-block {{
             position: relative;
             z-index: 1;
-            margin-bottom: 26px;
+            margin-bottom: 24px;
             min-width: 780px;
         }}
         .hm-year-block:hover {{
@@ -601,21 +859,21 @@ def inject_theme_css() -> None:
         .hm-month-row {{
             display: grid;
             align-items: end;
-            gap: 2px;
+            gap: 2.5px;
             margin-bottom: 5px;
         }}
         .hm-year-label {{
             font-family: 'Space Grotesk', sans-serif;
             font-size: 14px;
             font-weight: 700;
-            color: {NAVY_DEEP};
+            color: {t["text_strong"]};
             text-align: left;
             padding-right: 8px;
         }}
         .hm-month-label {{
-            font-size: 11.5px;
-            font-weight: 500;
-            color: {NAVY};
+            font-size: 11.2px;
+            font-weight: 600;
+            color: {t["text_muted"]};
             white-space: nowrap;
             overflow: visible;
         }}
@@ -624,15 +882,15 @@ def inject_theme_css() -> None:
             z-index: 1;
             display: grid;
             align-items: center;
-            gap: 2px;
-            margin-bottom: 2px;
+            gap: 2.5px;
+            margin-bottom: 2.5px;
         }}
         .hm-day-row:hover {{
             z-index: 40;
         }}
         .hm-dow-label {{
-            font-size: 11px;
-            color: {MUTED};
+            font-size: 10.8px;
+            color: {t["text_muted"]};
             text-align: left;
             padding-right: 8px;
             user-select: none;
@@ -646,23 +904,88 @@ def inject_theme_css() -> None:
         .hm-cell:hover {{
             z-index: 100;
         }}
+        .hm-cell-selected {{
+            z-index: 12;
+        }}
         .hm-box {{
             width: 100%;
             height: 100%;
-            border-radius: 2px;
-            transition: transform 0.12s ease, box-shadow 0.12s ease, outline 0.12s ease;
+            border-radius: 3px;
+            transition: transform 0.13s cubic-bezier(0.22, 1, 0.36, 1),
+                        box-shadow 0.13s ease, outline 0.13s ease;
+        }}
+        .hm-cell-selected .hm-box {{
+            outline: 2px solid {t["selected_ring"]};
+            outline-offset: 1px;
+            border-radius: 3px;
+            animation: pulseSelected 2s infinite;
+        }}
+        html {{
+            scroll-behavior: smooth;
+        }}
+        .hm-link {{
+            display: block;
+            width: 100%;
+            height: 100%;
+            text-decoration: none !important;
+            color: inherit !important;
+        }}
+        .hm-link:focus-visible .hm-box {{
+            outline: 2px solid {t["selected_ring"]};
+            outline-offset: 1px;
+        }}
+        .hm-tip-click {{
+            color: {CYAN_GLOW} !important;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.3px;
+            margin-top: 5px;
+            opacity: 0.92;
+        }}
+        .inspector-head {{
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin: 18px 0 8px 0;
+        }}
+        .inspector-head .section-kicker {{
+            margin: 0 0 2px 0;
+        }}
+        .inspector-head .section-title {{
+            margin: 0;
+        }}
+        .back-cal-link {{
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 11.8px;
+            font-weight: 600;
+            color: {t["text_primary"]} !important;
+            background: {t["btn_bg"]};
+            border: 1px solid {t["btn_border"]};
+            border-radius: 999px;
+            padding: 4px 12px;
+            text-decoration: none !important;
+            transition: transform 0.15s ease, border-color 0.15s ease;
+        }}
+        .back-cal-link:hover {{
+            border-color: {t["border_strong"]};
+            transform: translateY(-1px);
         }}
         .hm-cell-valid {{
             cursor: pointer;
         }}
         .hm-cell-valid:hover .hm-box {{
-            transform: scale(1.42);
-            outline: 1.5px solid {NAVY_DEEP};
-            box-shadow: 0 3px 10px rgba(8, 32, 71, 0.28);
-            border-radius: 3px;
+            transform: scale(1.48);
+            outline: 1.8px solid {t["cell_hover_ring"]};
+            box-shadow: 0 4px 12px rgba(8, 32, 71, 0.34);
+            border-radius: 4px;
         }}
         .hm-cell-empty:hover .hm-box {{
-            outline: 1.2px solid #94A3B8;
+            outline: 1.2px solid {t["text_muted"]};
         }}
         .hm-tip {{
             position: absolute;
@@ -670,18 +993,18 @@ def inject_theme_css() -> None:
             left: 50%;
             transform: translateX(-50%) translateY(4px);
             width: max-content;
-            min-width: 185px;
-            max-width: 265px;
-            background: rgba(4, 18, 43, 0.96);
-            color: #F8FAFC;
-            border: 1px solid rgba(56, 189, 248, 0.42);
-            border-radius: 10px;
-            padding: 9px 11px;
+            min-width: 190px;
+            max-width: 270px;
+            background: {t["tip_bg"]};
+            color: {t["tip_text"]} !important;
+            border: 1px solid {t["tip_border"]};
+            border-radius: 11px;
+            padding: 9px 12px;
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
             font-size: 11.5px;
-            line-height: 1.42;
+            line-height: 1.44;
             text-align: left;
-            box-shadow: 0 12px 28px rgba(4, 18, 43, 0.36);
+            box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42);
             opacity: 0;
             visibility: hidden;
             pointer-events: none;
@@ -709,20 +1032,23 @@ def inject_theme_css() -> None:
         .hm-tip.tip-b.tip-r {{
             transform: translateX(0) translateY(-4px);
         }}
-        .hm-cell:hover .hm-tip {{
+        .hm-cell:hover .hm-tip,
+        .hour-cell:hover .hm-tip {{
             opacity: 1;
             visibility: visible;
             transform: translateX(-50%) translateY(0);
         }}
         .hm-cell:hover .hm-tip.tip-l,
-        .hm-cell:hover .hm-tip.tip-r {{
+        .hm-cell:hover .hm-tip.tip-r,
+        .hour-cell:hover .hm-tip.tip-l,
+        .hour-cell:hover .hm-tip.tip-r {{
             transform: translateX(0) translateY(0);
         }}
         .hm-tip-date {{
             font-family: 'Space Grotesk', sans-serif;
             font-size: 12px;
             font-weight: 700;
-            color: #FFFFFF;
+            color: #FFFFFF !important;
             margin-bottom: 4px;
             border-bottom: 1px solid rgba(148, 163, 184, 0.24);
             padding-bottom: 3px;
@@ -732,7 +1058,7 @@ def inject_theme_css() -> None:
             align-items: center;
             gap: 6px;
             font-weight: 600;
-            color: #E0F2FE;
+            color: {t["tip_status"]} !important;
             margin-bottom: 3px;
         }}
         .hm-tip-dot {{
@@ -744,17 +1070,17 @@ def inject_theme_css() -> None:
             border: 1px solid rgba(255, 255, 255, 0.35);
         }}
         .hm-tip-line {{
-            color: #CBD5E1;
+            color: {t["tip_sub"]} !important;
             font-size: 11px;
         }}
         .hm-tip-note {{
-            color: #93C5FD;
+            color: #93C5FD !important;
             font-size: 10.5px;
             margin-top: 4px;
             font-style: italic;
         }}
         .hm-tip-sep {{
-            border-top: 1px dashed rgba(148, 163, 184, 0.32);
+            border-top: 1px dashed rgba(148, 163, 184, 0.34);
             margin: 6px 0 4px 0;
             padding-top: 4px;
         }}
@@ -763,7 +1089,7 @@ def inject_theme_css() -> None:
             font-weight: 700;
             letter-spacing: 0.6px;
             text-transform: uppercase;
-            color: #7DD3FC;
+            color: #7DD3FC !important;
             margin-bottom: 2px;
         }}
         .hm-cell-pad {{
@@ -773,29 +1099,55 @@ def inject_theme_css() -> None:
         }}
         .hm-footnote {{
             font-size: 11.5px;
-            color: {MUTED};
+            color: {t["text_muted"]};
             margin-top: 10px;
-            border-top: 1px solid rgba(74, 126, 199, 0.14);
+            border-top: 1px solid {t["divider"]};
             padding-top: 10px;
         }}
 
-        /* Outlook, advisories, 24h capsule strip */
+        /* Section headers */
         .section-kicker {{
             font-family: 'Space Grotesk', sans-serif;
             font-size: 11px;
             font-weight: 700;
-            letter-spacing: 1.2px;
+            letter-spacing: 1.25px;
             text-transform: uppercase;
-            color: {STEEL};
+            color: {CYAN_GLOW if is_dark else STEEL};
             margin: 18px 0 2px 0;
         }}
         .section-title {{
             font-family: 'Space Grotesk', sans-serif;
             font-size: 20px;
             font-weight: 700;
-            color: {NAVY};
+            color: {t["text_strong"]};
             margin: 0 0 8px 0;
         }}
+
+        /* Selected day badge card */
+        .day-banner {{
+            background: {t["card_bg"]};
+            backdrop-filter: blur(12px);
+            border: 1px solid {t["border"]};
+            border-radius: 14px;
+            padding: 11px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }}
+        .day-banner-date {{
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 16px;
+            font-weight: 700;
+            color: {t["text_strong"]};
+        }}
+        .day-banner-meta {{
+            font-size: 12.5px;
+            color: {t["text_muted"]};
+        }}
+
+        /* 24h-48h-72h outlook cards */
         .outlook-grid {{
             display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -803,77 +1155,88 @@ def inject_theme_css() -> None:
             margin: 12px 0 6px 0;
         }}
         .outlook-card {{
-            border-radius: 14px;
-            padding: 13px 17px;
-            border: 1px solid rgba(8, 32, 71, 0.10);
-            transition: transform 0.18s ease, box-shadow 0.18s ease;
+            border-radius: 15px;
+            padding: 14px 18px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 6px 18px rgba(8, 32, 71, 0.12);
+            transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
         }}
         .outlook-card:hover {{
-            transform: translateY(-2px);
-            box-shadow: 0 8px 18px rgba(8, 32, 71, 0.12);
+            transform: translateY(-3px);
+            box-shadow: 0 12px 24px rgba(8, 32, 71, 0.22);
         }}
         .outlook-h {{
             font-family: 'Space Grotesk', sans-serif;
             font-size: 11px;
             font-weight: 700;
-            letter-spacing: 0.8px;
+            letter-spacing: 0.85px;
             text-transform: uppercase;
-            opacity: 0.82;
+            opacity: 0.86;
         }}
         .outlook-status {{
             font-family: 'Space Grotesk', sans-serif;
             font-size: 19px;
             font-weight: 700;
-            margin-top: 2px;
+            margin-top: 3px;
         }}
         .outlook-sub {{
             font-size: 11.5px;
-            opacity: 0.85;
+            opacity: 0.88;
             margin-top: 2px;
         }}
+
+        /* Audience advisory cards */
         .adv-grid {{
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
             gap: 12px;
-            margin: 8px 0 14px 0;
+            margin: 10px 0 14px 0;
         }}
         .adv-card {{
-            background: rgba(255, 255, 255, 0.92);
-            border: 1px solid {BORDER};
+            background: {t["card_bg"]};
+            backdrop-filter: blur(12px);
+            border: 1px solid {t["border"]};
             border-top: 4px solid {STEEL};
-            border-radius: 14px;
-            padding: 14px 16px;
-            box-shadow: 0 4px 14px rgba(8, 32, 71, 0.04);
+            border-radius: 15px;
+            padding: 14px 17px;
+            box-shadow: 0 4px 16px rgba(8, 32, 71, 0.05);
+            transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+        }}
+        .adv-card:hover {{
+            transform: translateY(-3px);
+            box-shadow: {t["card_hover_shadow"]};
         }}
         .adv-role {{
             font-family: 'Space Grotesk', sans-serif;
-            font-size: 12.5px;
+            font-size: 12.2px;
             font-weight: 700;
-            letter-spacing: 0.6px;
+            letter-spacing: 0.65px;
             text-transform: uppercase;
-            color: {NAVY};
+            color: {t["text_strong"]};
             margin-bottom: 5px;
         }}
         .adv-body {{
             font-size: 13px;
-            line-height: 1.48;
-            color: {MUTED};
+            line-height: 1.5;
+            color: {t["text_muted"]};
+        }}
+
+        /* 24-hour capsule strip */
+        .hour-caption {{
+            font-size: 12px;
+            font-weight: 600;
+            color: {t["text_muted"]};
+            margin: 10px 0 5px 0;
         }}
         .hour-strip {{
             display: grid;
             grid-template-columns: repeat(24, minmax(0, 1fr));
             gap: 4px;
-            background: #FFFFFF;
-            border: 1px solid {BORDER};
-            border-radius: 12px;
-            padding: 9px;
-            margin: 6px 0 12px 0;
-        }}
-        .hour-caption {{
-            font-size: 12px;
-            font-weight: 600;
-            color: {MUTED};
-            margin: 10px 0 4px 0;
+            background: {t["card_solid"]};
+            border: 1px solid {t["border"]};
+            border-radius: 13px;
+            padding: 10px;
+            margin: 4px 0 12px 0;
         }}
         .hour-cell {{
             position: relative;
@@ -886,55 +1249,79 @@ def inject_theme_css() -> None:
         .hour-box {{
             width: 100%;
             height: 100%;
-            border-radius: 6px;
+            border-radius: 7px;
             display: flex;
             align-items: center;
             justify-content: center;
             font-family: 'Space Grotesk', sans-serif;
             font-size: 11px;
             font-weight: 700;
-            border: 1px solid rgba(8, 32, 71, 0.07);
+            border: 1px solid rgba(255, 255, 255, 0.08);
             transition: transform 0.14s ease, box-shadow 0.14s ease;
             cursor: pointer;
         }}
         .hour-cell:hover .hour-box {{
-            transform: translateY(-2px) scale(1.08);
-            box-shadow: 0 4px 10px rgba(8, 32, 71, 0.18);
+            transform: translateY(-3px) scale(1.10);
+            box-shadow: 0 5px 12px rgba(8, 32, 71, 0.25);
         }}
-        .hour-cell:hover .hm-tip {{
-            opacity: 1;
-            visibility: visible;
-            transform: translateX(-50%) translateY(0);
-        }}
-        .hour-cell:hover .hm-tip.tip-l,
-        .hour-cell:hover .hm-tip.tip-r {{
-            transform: translateX(0) translateY(0);
-        }}
+
         .stDownloadButton > button {{
             background: linear-gradient(90deg, {STEEL}, {ELECTRIC});
-            color: #FFFFFF;
+            color: #FFFFFF !important;
             border: none;
             border-radius: 10px;
             font-family: 'Space Grotesk', sans-serif;
             font-weight: 600;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.24);
         }}
+        .stDownloadButton > button:hover {{
+            filter: brightness(1.06);
+            transform: translateY(-1px);
+        }}
+
         div[data-testid="stPlotlyChart"] {{
-            background: #FFFFFF;
-            border: 1px solid {BORDER};
+            background: {t["card_solid"]};
+            border: 1px solid {t["border"]};
             border-radius: 16px;
             padding: 8px 12px 4px 12px;
-            box-shadow: 0 4px 14px rgba(8, 32, 71, 0.04);
+            box-shadow: 0 4px 16px rgba(8, 32, 71, 0.05);
         }}
+
         @media (max-width: 780px) {{
             .hm-subrow {{ flex-wrap: wrap; align-items: flex-start; }}
             .cbar-wrap {{ flex: 1 1 100%; }}
             .hour-strip {{ grid-template-columns: repeat(12, minmax(0, 1fr)); }}
             .outlook-grid {{ grid-template-columns: 1fr; }}
         }}
+
+        {dark_widget_css}
+        {hide_sidebar_css}
         </style>
         """,
         unsafe_allow_html=True,
     )
+
+
+def render_top_bar() -> None:
+    """Render top utility bar with sidebar show/hide and Dark/Light mode toggle."""
+    if not st.session_state.sidebar_hidden:
+        if st.sidebar.button("Hide sidebar", key="btn_hide_sidebar", **stretch_kwargs()):
+            st.session_state.sidebar_hidden = True
+            st.rerun()
+
+    left_col, spacer_col, right_col = st.columns([1.4, 5.2, 1.4])
+    with left_col:
+        if st.session_state.sidebar_hidden:
+            if st.button("Show controls", key="btn_show_sidebar", **stretch_kwargs()):
+                st.session_state.sidebar_hidden = False
+                st.rerun()
+    with spacer_col:
+        st.empty()
+    with right_col:
+        mode_label = "Light mode" if st.session_state.dark_mode else "Dark mode"
+        if st.button(mode_label, key="btn_toggle_theme", **stretch_kwargs()):
+            st.session_state.dark_mode = not st.session_state.dark_mode
+            st.rerun()
 
 
 def render_hero(is_demo: bool) -> None:
@@ -1054,33 +1441,21 @@ def _pm25_to_class(val: float) -> str:
 def generate_placeholder_data(
     seed: int = 42,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Generate synthetic 2024-2026 hourly data matching the Ortigas study span.
-
-    Covers 14 Aug 2024 to 23 Nov 2026 (Asia/Manila) with:
-      - Cool/dry season lift (Jan to Apr) and cleaner rainy season (Jun to Oct)
-      - Diurnal peak at 08:00 and trough near 16:00
-      - Simulated New Year 2025, New Year 2026, and Sept 1, 2026 haze spikes
-      - Simulated May 2026 outage gap
-      - Chronological split matching the paper (test set starting Aug 20, 2026)
-    """
+    """Generate synthetic 2024-2026 hourly data matching the Ortigas study span."""
     rng = np.random.default_rng(seed)
     full_range = pd.date_range("2024-08-14 00:00", "2026-11-23 23:00", freq="h", tz=LOCAL_TZ)
     n_total = len(full_range)
 
     doy = full_range.dayofyear.values
     hours = full_range.hour.values
-    # Seasonal wave peaking in Feb-Mar (amihan/dry) and dipping in Jul-Sep
     seasonal = 4.6 * np.cos((doy - 52) * 2 * np.pi / 365.25)
     diurnal = 3.1 * np.cos((hours - 8) * np.pi / 12.0)
 
-    # AR(1) multi-day weather persistence
     noise = np.zeros(n_total)
     for i in range(1, n_total):
         noise[i] = 0.955 * noise[i - 1] + rng.normal(0.0, 2.05)
 
     pm25 = 16.0 + seasonal + diurnal + noise
-
-    # Known episodic spikes referenced in the study
     for center_str, width_h, amp in [
         ("2025-01-01 03:00", 12, 42.0),
         ("2025-02-07 10:00", 18, 17.0),
@@ -1104,7 +1479,6 @@ def generate_placeholder_data(
     keep = targets[72].notna() & (~outage)
     ts = full_range[keep]
     pm24_vals = s_pm24[keep].values
-    n = len(ts)
     test_start = pd.Timestamp("2026-08-20 00:00", tz=LOCAL_TZ)
     gap_start = test_start - pd.Timedelta(hours=72)
     splits = np.where(ts >= test_start, "test", "train")
@@ -1128,7 +1502,6 @@ def generate_placeholder_data(
         "pm25_interpolated": (rng.random(n) < 0.04).astype(int),
     }).reset_index(drop=True)
 
-    # Simulated Logistic Regression predictions across all hours (test-only mirrors repo export)
     replay_dict: dict[str, Any] = {"datetime_local": iso, "issue_ts": ts}
     for h in HORIZONS:
         shifted_vals = s_pm24.shift(-h).loc[ts].values
@@ -1255,19 +1628,8 @@ def _pick_daily_code(values: pd.Series, rule: str) -> float:
     return float(counts[counts == top_count].index.max())
 
 
-SHORT_TIPS: dict[str, str] = {
-    "Good": "Safe for routine outdoor activities.",
-    "Fair": "Sensitive groups should pace outdoor exertion.",
-    "Unhealthy or worse": "Limit prolonged outdoor exposure.",
-    "24h ensemble warning": "Early watch: plan for possible poor air.",
-    "Warning flagged": "Early watch: plan for possible poor air.",
-    "No warning": "No warning watch active.",
-    "No data": "No data available.",
-}
-
-
 def _format_share_pct(good: int, fair: int, unh: int) -> str:
-    """Format hourly counts as rounded percentages of the day (non-zero classes only)."""
+    """Format hourly counts as rounded class-first percentages summing to 100%."""
     total = good + fair + unh
     if total <= 0:
         return ""
@@ -1290,6 +1652,7 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
     rows = []
     has_warnings = hourly_df["warning_flag"].notna().any()
     has_pm25 = hourly_df["pm25_24h"].notna().any()
+    today_manila = pd.Timestamp.now(tz=LOCAL_TZ).date()
 
     for day, grp in hourly_df.groupby("cal_date", sort=True):
         n_hours = len(grp)
@@ -1307,8 +1670,8 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
         pm_mean = float(grp["pm25_24h"].mean()) if has_pm25 and grp["pm25_24h"].notna().any() else np.nan
         pm_max = float(grp["pm25_24h"].max()) if has_pm25 and grp["pm25_24h"].notna().any() else np.nan
 
-        if layer in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)"):
-            metric_val = pm_mean if layer.startswith("Daily Mean") else pm_max
+        if layer == "Daily Mean PM2.5 (ug/m3)":
+            metric_val = pm_mean
             label = _pm25_to_class(metric_val) if pd.notna(metric_val) else "No data"
             z_val = (CLASS_TO_CODE[label] + 1) if label != "No data" else 0
         elif layer == "Logistic Regression (3-class)":
@@ -1326,7 +1689,7 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
             else:
                 z_val = 0
                 label = "No data"
-        elif layer == "24h warning ensemble":
+        else:
             metric_val = np.nan
             if grp["warning_flag"].notna().any():
                 z_val = 2 if warn_hours > 0 else 1
@@ -1334,39 +1697,21 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
             else:
                 z_val = 0
                 label = "No data"
-        else:
-            metric_val = np.nan
-            z_val = int(actual_code) + 1 if pd.notna(actual_code) else 0
-            label = CODE_TO_CLASS[int(actual_code)] if pd.notna(actual_code) else "No data"
-
-        tip_parts = [f"{day.strftime('%a, %b %d, %Y')}"]
-        if pd.notna(pm_mean):
-            tip_parts.append(f"PM2.5 24h: mean {pm_mean:.1f}, max {pm_max:.1f} ug/m3")
-        tip_parts.append(f"Status: {label} ({n_hours}h)")
-        if pred_good + pred_fair + pred_unh > 0:
-            tip_parts.append(f"LR: {pred_good}h Good, {pred_fair}h Fair, {pred_unh}h Unhealthy+")
-        if act_good + act_fair + act_unh > 0:
-            tip_parts.append(f"Actual: {act_good}h Good, {act_fair}h Fair, {act_unh}h Unhealthy+")
-        if has_warnings and grp["warning_flag"].notna().any():
-            tip_parts.append(f"24h warnings (>= 2/3 votes): {warn_hours}h")
 
         cov_pct = min(100, round(n_hours / 24.0 * 100))
         warn_scored = int(grp["warning_flag"].notna().sum()) if has_warnings else 0
         warn_pct = round(warn_hours / warn_scored * 100) if warn_scored > 0 else 0
 
-        today_manila = pd.Timestamp.now(tz=LOCAL_TZ).date()
-        is_past = day < today_manila
-        pred_prefix = "Predicted" if is_past else "Forecast"
+        pred_prefix = "Predicted" if day < today_manila else "Forecast"
         pred_share = _format_share_pct(pred_good, pred_fair, pred_unh)
         pred_single = (pred_good > 0) + (pred_fair > 0) + (pred_unh > 0) == 1
 
-        # Public-friendly headline & lines (class + share of day in %, no internal model jargon)
         tip_status = label
         pub_lines = []
         if pd.notna(pm_mean):
             pub_lines.append(f"PM2.5: <b>{pm_mean:.1f}</b> avg &middot; <b>{pm_max:.1f}</b> peak ug/m3")
 
-        if layer in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)"):
+        if layer == "Daily Mean PM2.5 (ug/m3)":
             valid_vals = grp["pm25_24h"].dropna()
             if not valid_vals.empty:
                 dg = int((valid_vals <= 25.0).sum())
@@ -1382,17 +1727,7 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
                 pub_lines.append(f"{pred_prefix}: {pred_share}")
         elif layer == "24h warning ensemble":
             if warn_scored > 0:
-                if warn_hours > 0:
-                    tip_status = f"{pred_prefix} Warning {warn_pct}%"
-                else:
-                    tip_status = f"{pred_prefix} Clear 100%"
-        elif layer == "Observed target (actual)":
-            share_txt = _format_share_pct(act_good, act_fair, act_unh)
-            if (act_good > 0) + (act_fair > 0) + (act_unh > 0) == 1:
-                tip_status = f"Actual {share_txt}"
-            elif share_txt:
-                tip_status = f"Actual {label}"
-                pub_lines.append(f"Actual: {share_txt}")
+                tip_status = f"{pred_prefix} Warning {warn_pct}%" if warn_hours > 0 else f"{pred_prefix} Clear 100%"
         else:
             if layer == "Combined (LR + 24h warning)" and warn_hours > 0 and (pd.isna(pred_code) or int(pred_code) < 2):
                 tip_status = f"{pred_prefix} Warning {warn_pct}%"
@@ -1415,7 +1750,6 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
         if short_note:
             pub_html += f'<div class="hm-tip-note">{html.escape(short_note)}</div>'
 
-        # Technical evaluation lines (shown only when sidebar toggle is enabled)
         eval_lines = [f"Coverage: {n_hours}/24h ({cov_pct}%)"]
         if pred_good + pred_fair + pred_unh > 0:
             eval_lines.append(f"LR: {pred_good}h Good &middot; {pred_fair}h Fair &middot; {pred_unh}h Unhealthy+")
@@ -1446,7 +1780,6 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
             "warn_pct": warn_pct,
             "pm_mean": pm_mean,
             "pm_max": pm_max,
-            "tooltip": " &#10;".join(html.escape(p) for p in tip_parts),
             "tip_date": day.strftime("%a, %b %d, %Y"),
             "tip_status": tip_status,
             "tip_public": pub_html,
@@ -1457,7 +1790,7 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
 
 
 # ---------------------------------------------------------------------------
-# Stacked yearly calendar-strip heatmap renderer
+# Visual component renderers
 # ---------------------------------------------------------------------------
 
 
@@ -1473,6 +1806,28 @@ def render_kpis(cards: list[tuple[str, str, str]]) -> None:
     _html_block(f'<div class="kpi-grid">{"".join(blocks)}</div>')
 
 
+def _qp_get(key: str, default: str = "") -> str:
+    """Safely read a single query parameter string across Streamlit versions."""
+    try:
+        val = st.query_params.get(key, default)
+        if isinstance(val, list):
+            return str(val[0]) if val else default
+        return str(val) if val is not None else default
+    except Exception:
+        return default
+
+
+def _qp_set_day(day_obj: date) -> None:
+    """Persist the selected day in session_state and URL query params."""
+    iso = day_obj.isoformat()
+    st.session_state.selected_day = day_obj
+    st.session_state._last_qp_day = iso
+    try:
+        st.query_params["day"] = iso
+    except Exception:
+        pass
+
+
 def render_yearly_heatmap_card(
     daily_lookup: dict[date, dict[str, Any]],
     years: list[int],
@@ -1480,18 +1835,21 @@ def render_yearly_heatmap_card(
     palette_name: str,
     horizon: int,
     is_demo: bool,
+    theme: dict[str, str],
     show_eval: bool = False,
+    selected_day: date | None = None,
+    link_params: dict[str, str] | None = None,
 ) -> None:
-    """Render stacked Mon-Sun yearly strip heatmaps with a top-right legend bar."""
-    is_continuous = layer in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)")
+    """Render stacked Mon-Sun yearly strip heatmaps with side-by-side legend."""
+    is_continuous = layer == "Daily Mean PM2.5 (ug/m3)"
     year_span = f"{years[0]}" if len(years) == 1 else f"{years[0]}-{years[-1]}"
+    empty_hex = theme["empty_cell"]
 
     if is_continuous:
-        kind = "Mean" if layer.startswith("Daily Mean") else "Max"
-        title_txt = f"AQI Watch: Ortigas Station Daily {kind} PM2.5 Heatmap ({year_span})"
+        title_txt = f"AQI Watch: Ortigas Station Daily Mean PM2.5 Heatmap ({year_span})"
         sub_txt = (
-            f"Daily {kind.lower()} of trailing 24-hour PM2.5 &middot; "
-            f"Ortigas, Mandaluyong City &middot; DENR DAO No. 2020-14 Breakpoints"
+            "Daily mean of trailing 24-hour PM2.5 &middot; "
+            "Ortigas, Mandaluyong City &middot; DENR DAO No. 2020-14 Breakpoints"
         )
         stops = CONTINUOUS_STOPS[palette_name]
         lo, hi = stops[0][0], stops[-1][0]
@@ -1508,7 +1866,7 @@ def render_yearly_heatmap_card(
         )
         legend_html = (
             f'<div class="cbar-wrap">'
-            f'<div class="cbar-title">Daily {kind} PM2.5 (ug/m3)</div>'
+            f'<div class="cbar-title">Daily Mean PM2.5 (ug/m3)</div>'
             f'<div class="cbar-track" style="background:{css_gradient_for(palette_name)};"></div>'
             f'<div class="cbar-ticks">{tick_html}</div>'
             f'</div>'
@@ -1525,7 +1883,7 @@ def render_yearly_heatmap_card(
                 f"{horizon}-hour forecast horizon &middot; "
                 f"Ortigas, Mandaluyong City &middot; DENR DAO No. 2020-14 Classes"
             )
-        dpal = active_discrete_palette(layer, palette_name)
+        dpal = active_discrete_palette(layer, palette_name, theme)
         items = "".join(
             f'<span class="dleg-item">'
             f'<span class="dleg-swatch" style="background:{bg};"></span>'
@@ -1535,7 +1893,7 @@ def render_yearly_heatmap_card(
         legend_html = f'<div class="dleg-wrap">{items}</div>'
 
     year_blocks: list[str] = []
-    dpal_lookup = None if is_continuous else active_discrete_palette(layer, palette_name)
+    dpal_lookup = None if is_continuous else active_discrete_palette(layer, palette_name, theme)
 
     for yr in years:
         jan1 = date(yr, 1, 1)
@@ -1545,7 +1903,6 @@ def render_yearly_heatmap_card(
         n_weeks = ((grid_end - grid_start).days + 1) // 7
         col_template = f"48px repeat({n_weeks}, minmax(11px, 1fr))"
 
-        # Place each month abbreviation over the column containing its 1st day
         month_col: dict[int, str] = {}
         for m in range(1, 13):
             first_d = date(yr, m, 1)
@@ -1554,8 +1911,7 @@ def render_yearly_heatmap_card(
 
         month_cells = [f'<div class="hm-year-label">{yr}</div>']
         for w in range(n_weeks):
-            lbl = month_col.get(w, "")
-            month_cells.append(f'<div class="hm-month-label">{lbl}</div>')
+            month_cells.append(f'<div class="hm-month-label">{month_col.get(w, "")}</div>')
         month_row = (
             f'<div class="hm-month-row" style="grid-template-columns:{col_template};">'
             f'{"".join(month_cells)}</div>'
@@ -1569,6 +1925,7 @@ def render_yearly_heatmap_card(
                 if cur.year != yr:
                     row_cells.append('<div class="hm-cell-pad"></div>')
                     continue
+
                 pos_cls = []
                 if dow <= 2:
                     pos_cls.append("tip-b")
@@ -1577,13 +1934,14 @@ def render_yearly_heatmap_card(
                 elif w > n_weeks - 11:
                     pos_cls.append("tip-r")
                 cls_str = f" {' '.join(pos_cls)}" if pos_cls else ""
+                sel_cls = " hm-cell-selected" if (selected_day is not None and cur == selected_day) else ""
 
                 info = daily_lookup.get(cur)
                 if info is None:
                     d_str = html.escape(cur.strftime("%a, %b %d, %Y"))
                     row_cells.append(
-                        f'<div class="hm-cell hm-cell-empty">'
-                        f'<div class="hm-box" style="background:{EMPTY_CELL};"></div>'
+                        f'<div class="hm-cell hm-cell-empty{sel_cls}">'
+                        f'<div class="hm-box" style="background:{empty_hex};"></div>'
                         f'<div class="hm-tip{cls_str}">'
                         f'<div class="hm-tip-date">{d_str}</div>'
                         f'<div class="hm-tip-line">No data available</div>'
@@ -1591,12 +1949,23 @@ def render_yearly_heatmap_card(
                     )
                 else:
                     if is_continuous:
-                        bg = value_to_hex(info["metric_val"], palette_name)
+                        bg = value_to_hex(info["metric_val"], palette_name, empty_hex)
                     else:
                         bg = dpal_lookup[int(info["z"])][1]  # type: ignore[index]
+                    qp = dict(link_params) if link_params else {}
+                    qp["day"] = cur.isoformat()
+                    day_href = f"?{urlencode(qp)}#day-inspector"
+                    aria_lbl = html.escape(f"Inspect {info['tip_date']}")
+                    click_hint = (
+                        '<div class="hm-tip-click">Currently inspecting</div>'
+                        if (selected_day is not None and cur == selected_day)
+                        else '<div class="hm-tip-click">Click square to inspect day</div>'
+                    )
                     row_cells.append(
-                        f'<div class="hm-cell hm-cell-valid">'
+                        f'<div class="hm-cell hm-cell-valid{sel_cls}">'
+                        f'<a class="hm-link" href="{html.escape(day_href)}" target="_self" aria-label="{aria_lbl}">'
                         f'<div class="hm-box" style="background:{bg};"></div>'
+                        f'</a>'
                         f'<div class="hm-tip{cls_str}">'
                         f'<div class="hm-tip-date">{html.escape(info["tip_date"])}</div>'
                         f'<div class="hm-tip-status">'
@@ -1605,6 +1974,7 @@ def render_yearly_heatmap_card(
                         f'</div>'
                         f'{info["tip_public"]}'
                         f'{info["tip_eval"] if show_eval else ""}'
+                        f'{click_hint}'
                         f'</div></div>'
                     )
             day_rows.append(
@@ -1614,17 +1984,20 @@ def render_yearly_heatmap_card(
 
         year_blocks.append(f'<div class="hm-year-block">{month_row}{"".join(day_rows)}</div>')
 
+    sel_note = (
+        f" The glowing outline highlights the inspected day ({selected_day.strftime('%b %d, %Y')})."
+        if selected_day is not None
+        else ""
+    )
     foot = (
-        "Note: Placeholder synthetic series shown for layout preview (pre-deployment Jan 1 to Aug 13, 2024 "
-        "and post-Nov 23, 2026 appear in light grey). Hover any square for daily PM2.5 and forecast details."
+        f"Note: Placeholder synthetic replay shown (14 Aug 2024 to 23 Nov 2026). Hover any square for details, or click a day to open it in the Day Inspector.{sel_note}"
         if is_demo
-        else "Note: Light grey squares indicate missing observations, excluded gap hours, or dates outside the "
-        "selected period. Hover any square for daily PM2.5 and forecast details."
+        else f"Note: Neutral squares indicate missing observations, gap hours, or dates outside the selected period. Hover any square for details, or click a day to open it in the Day Inspector.{sel_note}"
     )
 
     _html_block(
         f"""
-        <div class="hm-card">
+        <div id="calendar-top" class="hm-card">
             <div class="hm-header">
                 <h2 class="hm-title">{title_txt}</h2>
                 <div class="hm-subrow">
@@ -1639,6 +2012,77 @@ def render_yearly_heatmap_card(
     )
 
 
+def build_monthly_mix_chart(
+    vis_daily: pd.DataFrame, layer: str, palette_name: str, theme: dict[str, str]
+) -> go.Figure | None:
+    """Build an interactive stacked bar chart showing monthly % breakdown of risk days."""
+    if vis_daily.empty:
+        return None
+    df = vis_daily.copy()
+    df["ym"] = df["cal_date"].map(lambda d: d.strftime("%Y-%m"))
+    df["ym_lbl"] = df["cal_date"].map(lambda d: d.strftime("%b '%y"))
+
+    dpal = active_discrete_palette(layer, palette_name, theme)
+    order_df = df[["ym", "ym_lbl"]].drop_duplicates().sort_values("ym")
+    x_labels = order_df["ym_lbl"].tolist()
+    ym_keys = order_df["ym"].tolist()
+    totals = df.groupby("ym").size().reindex(ym_keys, fill_value=1)
+
+    fig = go.Figure()
+    if layer == "24h warning ensemble":
+        series_defs = [
+            (1, "No warning", dpal[1][1]),
+            (2, "Warning flagged", dpal[2][1]),
+        ]
+    else:
+        series_defs = [
+            (1, "Good", dpal[1][1]),
+            (2, "Fair", dpal[2][1]),
+            (3, "Unhealthy+", dpal[3][1]),
+        ]
+        if 4 in dpal and (df["z"] == 4).any():
+            series_defs.append((4, "24h warning", dpal[4][1]))
+
+    for code, name, color in series_defs:
+        counts = df[df["z"] == code].groupby("ym").size().reindex(ym_keys, fill_value=0)
+        pcts = (counts / totals * 100.0).round(1)
+        fig.add_trace(
+            go.Bar(
+                x=x_labels,
+                y=pcts,
+                name=name,
+                marker_color=color,
+                customdata=counts,
+                hovertemplate=f"<b>%{{x}}</b><br>{name}: %{{y:.1f}}% (%{{customdata}} days)<extra></extra>",
+            )
+        )
+
+    fig.update_layout(
+        barmode="stack",
+        height=210,
+        margin=dict(l=12, r=12, t=26, b=12),
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        xaxis=dict(showgrid=False, title=None, tickfont=dict(size=10.5, color=theme["text_muted"])),
+        yaxis=dict(
+            range=[0, 100],
+            ticksuffix="%",
+            gridcolor=theme["plot_grid"],
+            tickfont=dict(size=10.5, color=theme["text_muted"]),
+        ),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="right",
+            x=1.0,
+            font=dict(size=11, color=theme["text_primary"]),
+        ),
+        hoverlabel=dict(bgcolor=theme["tip_bg"], font_color="#FFFFFF", bordercolor=theme["tip_border"]),
+    )
+    return fig
+
+
 def render_horizon_outlook(
     replay_df: pd.DataFrame | None,
     ready_df: pd.DataFrame | None,
@@ -1649,13 +2093,16 @@ def render_horizon_outlook(
     layer_key: str,
     agg_rule: str,
     palette_name: str,
+    theme: dict[str, str],
     is_demo: bool,
 ) -> None:
     cards_html = []
     for h in HORIZONS:
-        if layer_key in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)"):
-            h_layer = "Combined (LR + 24h warning)" if (h == 24 and alerts_df is not None and replay_df is not None) else (
-                "Logistic Regression (3-class)" if replay_df is not None else "Observed target (actual)"
+        if layer_key == "Daily Mean PM2.5 (ug/m3)":
+            h_layer = (
+                "Combined (LR + 24h warning)"
+                if (h == 24 and alerts_df is not None and replay_df is not None)
+                else ("Logistic Regression (3-class)" if replay_df is not None else "24h warning ensemble")
             )
         elif layer_key == "Combined (LR + 24h warning)" and h != 24:
             h_layer = "Logistic Regression (3-class)"
@@ -1663,7 +2110,7 @@ def render_horizon_outlook(
             h_layer = layer_key
 
         hdf = build_hourly_view(replay_df, ready_df, alerts_df, h, date_basis, period_filter, is_demo=is_demo)
-        dpal = active_discrete_palette(h_layer, palette_name)
+        dpal = active_discrete_palette(h_layer, palette_name, theme)
         if hdf.empty:
             code, label, sub = 0, "No data", "No records"
         else:
@@ -1674,9 +2121,10 @@ def render_horizon_outlook(
                 row = aggregate_daily(sub_day, h_layer, agg_rule).iloc[0]
                 code = int(row["z"])
                 label = row["label"]
-                sub = f"{row['n_hours']} scored hour(s)"
+                cov = min(100, round(row["n_hours"] / 24.0 * 100))
+                sub = f"{cov}% day coverage"
                 if h == 24 and row["warn_hours"] > 0:
-                    sub += f" · {row['warn_hours']}h warning"
+                    sub += f" · {row['warn_pct']}% warning"
         _, bg, fg = dpal[code]
         cards_html.append(
             f'<div class="outlook-card" style="background:{bg};color:{fg};">'
@@ -1688,14 +2136,21 @@ def render_horizon_outlook(
     _html_block(f'<div class="outlook-grid">{"".join(cards_html)}</div>')
 
 
-def render_advisories(status_label: str) -> None:
+def render_advisories(status_label: str, audience_filter: str = "All") -> None:
     guide = ADVISORIES.get(status_label, ADVISORIES["No data"])
+    roles = [
+        ("Residents", STEEL),
+        ("Schools", ELECTRIC),
+        ("Local Government", CYAN_GLOW),
+    ]
+    if audience_filter != "All":
+        roles = [r for r in roles if r[0] == audience_filter]
     cards = [
         f'<div class="adv-card" style="border-top-color:{border_hex};">'
         f'<div class="adv-role">{role}</div>'
         f'<div class="adv-body">{html.escape(guide[role])}</div>'
         f'</div>'
-        for role, border_hex in [("Residents", STEEL), ("Schools", ELECTRIC), ("Local Government", NAVY)]
+        for role, border_hex in roles
     ]
     _html_block(f'<div class="adv-grid">{"".join(cards)}</div>')
 
@@ -1705,10 +2160,11 @@ def render_hourly_capsules(
     date_basis: str,
     layer: str,
     palette_name: str,
+    theme: dict[str, str],
     show_eval: bool = False,
 ) -> None:
-    is_continuous = layer in ("Daily Mean PM2.5 (ug/m3)", "Daily Max PM2.5 (ug/m3)")
-    dpal = None if is_continuous else active_discrete_palette(layer, palette_name)
+    is_continuous = layer == "Daily Mean PM2.5 (ug/m3)"
+    dpal = None if is_continuous else active_discrete_palette(layer, palette_name, theme)
     ts_col = "target_ts" if date_basis == "Target date" else "issue_ts"
     by_hour = {int(row[ts_col].hour): row for _, row in day_df.iterrows()}
 
@@ -1716,12 +2172,13 @@ def render_hourly_capsules(
     for hr in range(24):
         row = by_hour.get(hr)
         if row is None:
-            bg, fg = EMPTY_CELL, "#8B9EB8"
-            tip = f"{hr:02d}:00 | No data"
+            bg, fg = theme["empty_cell"], theme["empty_text"]
+            parts = ["No data"]
         else:
             if is_continuous:
-                bg = value_to_hex(row["pm25_24h"], palette_name)
+                bg = value_to_hex(row["pm25_24h"], palette_name, theme["empty_cell"])
                 fg = contrast_text(bg)
+                hr_status = _pm25_to_class(row["pm25_24h"]) if pd.notna(row["pm25_24h"]) else "No data"
             else:
                 if layer == "Logistic Regression (3-class)":
                     code = int(row["pred_code"]) + 1 if pd.notna(row["pred_code"]) else 0
@@ -1732,22 +2189,16 @@ def render_hourly_capsules(
                         code = int(row["pred_code"]) + 1
                     else:
                         code = 0
-                elif layer == "24h warning ensemble":
-                    code = (2 if row["warning_flag"] == 1 else 1) if pd.notna(row["warning_flag"]) else 0
                 else:
-                    code = int(row["actual_code"]) + 1 if pd.notna(row["actual_code"]) else 0
+                    code = (2 if row["warning_flag"] == 1 else 1) if pd.notna(row["warning_flag"]) else 0
                 _, bg, fg = dpal[code]  # type: ignore[index]
 
-            if is_continuous:
-                hr_status = _pm25_to_class(row["pm25_24h"]) if pd.notna(row["pm25_24h"]) else "No data"
-            elif layer == "Observed target (actual)":
-                hr_status = str(row["actual_class"]) if pd.notna(row["actual_class"]) else "No data"
-            elif layer == "24h warning ensemble":
-                hr_status = ("Warning flagged" if row["warning_flag"] == 1 else "No warning") if pd.notna(row["warning_flag"]) else "No data"
-            elif layer == "Combined (LR + 24h warning)" and row["warning_flag"] == 1 and (pd.isna(row["pred_code"]) or int(row["pred_code"]) < 2):
-                hr_status = "24h ensemble warning"
-            else:
-                hr_status = str(row["pred_class"]) if pd.notna(row["pred_class"]) else "No data"
+                if layer == "24h warning ensemble":
+                    hr_status = ("Warning flagged" if row["warning_flag"] == 1 else "No warning") if pd.notna(row["warning_flag"]) else "No data"
+                elif layer == "Combined (LR + 24h warning)" and row["warning_flag"] == 1 and (pd.isna(row["pred_code"]) or int(row["pred_code"]) < 2):
+                    hr_status = "24h ensemble warning"
+                else:
+                    hr_status = str(row["pred_class"]) if pd.notna(row["pred_class"]) else "No data"
 
             parts = [f"Status: {hr_status}"]
             if pd.notna(row["pm25_24h"]):
@@ -1761,14 +2212,10 @@ def render_hourly_capsules(
                     parts.append(f"Actual: {row['actual_class']}")
                 if pd.notna(row["warning_flag"]):
                     parts.append(f"Votes: {int(row['vote_sum'])}/3")
-            tip = " | ".join(parts)
 
         hr_12 = "12 AM" if hr == 0 else ("12 PM" if hr == 12 else (f"{hr} AM" if hr < 12 else f"{hr - 12} PM"))
         h_pos = " tip-l" if hr < 4 else (" tip-r" if hr > 19 else "")
-        h_body = "".join(
-            f'<div class="hm-tip-line">{html.escape(seg)}</div>'
-            for seg in tip.split(" | ")
-        ) if row is not None else '<div class="hm-tip-line">No data</div>'
+        h_body = "".join(f'<div class="hm-tip-line">{html.escape(seg)}</div>' for seg in parts)
         cells.append(
             f'<div class="hour-cell">'
             f'<div class="hour-box" style="background:{bg};color:{fg};">{hr:02d}</div>'
@@ -1783,40 +2230,65 @@ def render_hourly_capsules(
     )
 
 
-def build_pm25_trend(day_df: pd.DataFrame, date_basis: str) -> go.Figure | None:
+def build_pm25_trend(day_df: pd.DataFrame, date_basis: str, theme: dict[str, str]) -> go.Figure | None:
     if "pm25_24h" not in day_df.columns or day_df["pm25_24h"].isna().all():
         return None
     ts_col = "target_ts" if date_basis == "Target date" else "issue_ts"
     ordered = day_df.sort_values(ts_col)
     x_labels = ordered[ts_col].dt.strftime("%H:%M")
     y_vals = ordered["pm25_24h"]
+    y_max = max(44.0, float(y_vals.max()) + 7.0)
+    line_color = CYAN_GLOW if theme["name"] == "dark" else ELECTRIC
+    marker_color = "#FFFFFF" if theme["name"] == "dark" else "#082047"
 
     fig = go.Figure()
+    fig.add_hrect(y0=0, y1=25, fillcolor=theme["plot_band_good"], line_width=0)
+    fig.add_hrect(y0=25, y1=35, fillcolor=theme["plot_band_fair"], line_width=0)
+    fig.add_hrect(y0=35, y1=y_max, fillcolor=theme["plot_band_unh"], line_width=0)
     fig.add_trace(
         go.Scatter(
             x=x_labels,
             y=y_vals,
             mode="lines+markers",
-            line=dict(color=ELECTRIC, width=3, shape="spline"),
-            marker=dict(size=6, color=NAVY, line=dict(color="#FFFFFF", width=1.4)),
+            line=dict(color=line_color, width=3, shape="spline"),
+            marker=dict(size=6.5, color=marker_color, line=dict(color=line_color, width=1.8)),
             fill="tozeroy",
             fillcolor="rgba(56, 189, 248, 0.16)",
             hovertemplate="<b>%{x}</b><br>24h PM2.5: %{y:.2f} ug/m3<extra></extra>",
         )
     )
-    fig.add_hline(y=25, line_dash="dot", line_color=STEEL, annotation_text="Fair (25 ug/m3)", annotation_position="top left")
-    fig.add_hline(y=35, line_dash="dot", line_color="#C0392B", annotation_text="Unhealthy+ (35 ug/m3)", annotation_position="top left")
-    y_max = max(42.0, float(y_vals.max()) + 6.0)
+    fig.add_hline(
+        y=25,
+        line_dash="dot",
+        line_color="#F5B041",
+        annotation_text="Fair (25 ug/m3)",
+        annotation_position="top left",
+        annotation_font=dict(size=10.5, color="#F5B041"),
+    )
+    fig.add_hline(
+        y=35,
+        line_dash="dot",
+        line_color="#EF4444",
+        annotation_text="Unhealthy+ (35 ug/m3)",
+        annotation_position="top left",
+        annotation_font=dict(size=10.5, color="#EF4444"),
+    )
     fig.update_layout(
-        height=220,
-        margin=dict(l=12, r=12, t=18, b=10),
+        height=230,
+        margin=dict(l=12, r=12, t=20, b=10),
         plot_bgcolor="rgba(0,0,0,0)",
         paper_bgcolor="rgba(0,0,0,0)",
         dragmode=False,
-        xaxis=dict(showgrid=False, title=None, tickfont=dict(size=11, color=MUTED)),
-        yaxis=dict(range=[0, y_max], gridcolor="rgba(74,126,199,0.14)", title="ug/m3", tickfont=dict(size=11, color=MUTED)),
+        xaxis=dict(showgrid=False, title=None, tickfont=dict(size=11, color=theme["text_muted"])),
+        yaxis=dict(
+            range=[0, y_max],
+            gridcolor=theme["plot_grid"],
+            title="ug/m3",
+            title_font=dict(size=11, color=theme["text_muted"]),
+            tickfont=dict(size=11, color=theme["text_muted"]),
+        ),
         showlegend=False,
-        hoverlabel=dict(bgcolor=NAVY_DEEP, font_color="#FFFFFF"),
+        hoverlabel=dict(bgcolor=theme["tip_bg"], font_color="#FFFFFF", bordercolor=theme["tip_border"]),
     )
     return fig
 
@@ -1835,11 +2307,21 @@ def load_inputs_from_sidebar() -> tuple[
         (Path(default_folder) / "evaluation" / "replay_forecasts.csv").exists()
         or (Path(default_folder) / "data" / "model_ready_hourly.csv").exists()
     )
+    mode_options = ["Demo placeholder data", "Local folder", "Upload files"]
+    qp_src = _qp_get("src", "")
+    if qp_src == "demo":
+        default_mode_idx = 0
+    elif qp_src == "local":
+        default_mode_idx = 1
+    else:
+        default_mode_idx = 1 if has_local else 0
+
     mode = st.sidebar.radio(
         "Load data from",
-        ["Demo placeholder data", "Local folder", "Upload files"],
-        index=1 if has_local else 0,
+        mode_options,
+        index=default_mode_idx,
     )
+    st.session_state._active_src_mode = "local" if mode == "Local folder" else ("demo" if mode == "Demo placeholder data" else "upload")
 
     if mode == "Demo placeholder data":
         replay_df, ready_df, alerts_df = generate_placeholder_data()
@@ -1850,11 +2332,13 @@ def load_inputs_from_sidebar() -> tuple[
     replay_src = ready_src = alerts_src = None
 
     if mode == "Local folder":
+        qp_folder = _qp_get("folder", "")
         folder_str = st.sidebar.text_input(
             "AQI_Watch folder path",
-            value=default_folder,
+            value=qp_folder if qp_folder else default_folder,
             help="Folder containing data/, evaluation/, and ensemble_binary/ subfolders.",
         )
+        st.session_state._active_folder = folder_str
         folder = Path(folder_str).expanduser()
         if (folder / "evaluation" / "replay_forecasts.csv").exists():
             replay_src = folder / "evaluation" / "replay_forecasts.csv"
@@ -1896,16 +2380,25 @@ def load_inputs_from_sidebar() -> tuple[
 
 
 # ---------------------------------------------------------------------------
-# Main app
+# Main application
 # ---------------------------------------------------------------------------
 
 
 def main() -> None:
     st.set_page_config(
-        page_title="AQI Watch | Yearly PM2.5 Heatmap",
+        page_title="AQI Watch | Ortigas PM2.5 Dashboard",
         layout="wide",
+        initial_sidebar_state="expanded",
     )
-    inject_theme_css()
+
+    if "dark_mode" not in st.session_state:
+        st.session_state.dark_mode = _qp_get("dark", "0") == "1"
+    if "sidebar_hidden" not in st.session_state:
+        st.session_state.sidebar_hidden = _qp_get("sb", "0") == "1"
+
+    theme = get_theme(st.session_state.dark_mode)
+    inject_theme_css(theme, st.session_state.sidebar_hidden)
+    render_top_bar()
 
     replay_df, ready_df, alerts_df, is_demo = load_inputs_from_sidebar()
     render_hero(is_demo=is_demo)
@@ -1923,20 +2416,55 @@ def main() -> None:
     if ready_df is not None:
         layer_options.append("Actual PM2.5")
 
-    display_choice = st.sidebar.selectbox("Display layer", layer_options, index=0)
+    qp_layer_map = {"pred": "Predicted Risk", "pm": "Actual PM2.5"}
+    qp_layer = qp_layer_map.get(_qp_get("layer", ""), "")
+    if "display_choice" not in st.session_state or st.session_state.display_choice not in layer_options:
+        st.session_state.display_choice = qp_layer if qp_layer in layer_options else layer_options[0]
+
+    qp_h_raw = _qp_get("h", "")
+    qp_h = int(qp_h_raw) if qp_h_raw.isdigit() and int(qp_h_raw) in HORIZONS else 24
+    if "horizon_choice" not in st.session_state or st.session_state.horizon_choice not in HORIZONS:
+        st.session_state.horizon_choice = qp_h
+
+    def _sync_from_sidebar_layer() -> None:
+        st.session_state.display_choice = st.session_state.sb_layer
+
+    def _sync_from_quick_layer() -> None:
+        st.session_state.display_choice = st.session_state.qk_layer
+
+    def _sync_from_sidebar_horizon() -> None:
+        st.session_state.horizon_choice = st.session_state.sb_horizon
+
+    def _sync_from_quick_horizon() -> None:
+        st.session_state.horizon_choice = st.session_state.qk_horizon
+
+    st.sidebar.selectbox(
+        "Display layer",
+        layer_options,
+        index=layer_options.index(st.session_state.display_choice),
+        key="sb_layer",
+        on_change=_sync_from_sidebar_layer,
+    )
+    display_choice = st.session_state.display_choice
     is_pm_layer = display_choice == "Actual PM2.5"
 
-    horizon = st.sidebar.selectbox(
+    st.sidebar.selectbox(
         "Forecast horizon",
         HORIZONS,
+        index=HORIZONS.index(st.session_state.horizon_choice),
         format_func=lambda h: f"{h} hours ahead",
         disabled=is_pm_layer,
+        key="sb_horizon",
+        on_change=_sync_from_sidebar_horizon,
     )
+    horizon = st.session_state.horizon_choice
 
+    period_options = ["All available", "Test only", "Training / Validation"]
+    qp_period_map = {"all": 0, "test": 1, "train": 2}
     period_filter = st.sidebar.radio(
         "Period",
-        ["All available", "Test only", "Training / Validation"],
-        index=0,
+        period_options,
+        index=qp_period_map.get(_qp_get("period", ""), 0),
     )
 
     if is_pm_layer:
@@ -1957,21 +2485,27 @@ def main() -> None:
     else:
         effective_layer = "24h warning ensemble"
 
+    palette_options = ["Blue-to-Red (DENR)", "Blue & white scale", "Classic DENR (Green-Red)"]
+    qp_pal_raw = _qp_get("pal", "0")
+    pal_idx = int(qp_pal_raw) if qp_pal_raw.isdigit() and 0 <= int(qp_pal_raw) < len(palette_options) else 0
     palette_name = st.sidebar.radio(
         "Color scale",
-        ["Blue-to-Red (DENR)", "Blue & white scale", "Classic DENR (Green-Red)"],
-        index=0,
+        palette_options,
+        index=pal_idx,
     )
+    qp_basis = _qp_get("basis", "")
+    basis_idx = 0 if qp_basis == "target" else (1 if qp_basis == "issue" else (1 if is_pm_layer else 0))
     date_basis = st.sidebar.radio(
         "Place each record on its",
         ["Target date", "Issue date"],
-        index=1 if is_pm_layer else 0,
+        index=basis_idx,
     )
-
+    qp_agg = _qp_get("agg", "")
+    agg_idx = 1 if qp_agg == "mode" else 0
     agg_rule = st.sidebar.radio(
         "Daily class rule",
         ["Worst hour (peak risk)", "Most frequent class (mode)"],
-        index=0,
+        index=agg_idx,
         disabled=(is_pm_layer or effective_layer == "24h warning ensemble"),
     )
 
@@ -1984,17 +2518,65 @@ def main() -> None:
 
     daily_df = aggregate_daily(hourly_df, effective_layer, agg_rule)
     all_years = sorted({d.year for d in daily_df["cal_date"]})
-    year_choice = st.sidebar.multiselect("Years to show", options=all_years, default=all_years)
+    qp_years_raw = _qp_get("years", "")
+    qp_years = [int(y) for y in qp_years_raw.split(",") if y.isdigit() and int(y) in all_years]
+    year_choice = st.sidebar.multiselect("Years to show", options=all_years, default=qp_years if qp_years else all_years)
     years_to_show = sorted(year_choice) if year_choice else all_years
 
     show_eval = st.sidebar.checkbox(
         "Show technical evaluation details",
-        value=False,
+        value=(_qp_get("eval", "0") == "1"),
         help="Adds raw hourly counts, Logistic Regression vs. actual labels, and ensemble votes to hover tooltips.",
     )
 
     vis_daily = daily_df[daily_df["cal_date"].map(lambda d: d.year in years_to_show)].copy()
     vis_hourly = hourly_df[hourly_df["cal_date"].map(lambda d: d.year in years_to_show)].copy()
+    daily_lookup = {row["cal_date"]: row for row in vis_daily.to_dict(orient="records")}
+    available_dates = sorted(daily_lookup.keys())
+
+    # Sync selected_day from URL ?day= (set when user clicks a heatmap square) or fallback default
+    default_day = date(2026, 9, 1) if date(2026, 9, 1) in daily_lookup else available_dates[-1]
+    qp_day_str = _qp_get("day", "")
+    qp_day: date | None = None
+    if qp_day_str:
+        try:
+            parsed_d = date.fromisoformat(qp_day_str)
+            if parsed_d in daily_lookup:
+                qp_day = parsed_d
+        except ValueError:
+            qp_day = None
+
+    if qp_day is not None and st.session_state.get("_last_qp_day") != qp_day_str:
+        st.session_state.selected_day = qp_day
+        st.session_state._last_qp_day = qp_day_str
+    elif "selected_day" not in st.session_state or st.session_state.selected_day not in daily_lookup:
+        st.session_state.selected_day = qp_day if qp_day is not None else default_day
+
+    # Inline interactive quick-switch toolbar (works smoothly even when sidebar is hidden)
+    qc1, qc2 = st.columns([1.6, 2.0])
+    with qc1:
+        if len(layer_options) > 1:
+            st.radio(
+                "View",
+                layer_options,
+                index=layer_options.index(display_choice),
+                horizontal=True,
+                key="qk_layer",
+                on_change=_sync_from_quick_layer,
+                label_visibility="collapsed",
+            )
+    with qc2:
+        if not is_pm_layer:
+            st.radio(
+                "Horizon",
+                HORIZONS,
+                index=HORIZONS.index(horizon),
+                format_func=lambda h: f"{h}h forecast",
+                horizontal=True,
+                key="qk_horizon",
+                on_change=_sync_from_quick_horizon,
+                label_visibility="collapsed",
+            )
 
     # KPI summary row
     if is_pm_layer:
@@ -2028,7 +2610,25 @@ def main() -> None:
             fifth,
         ])
 
-    daily_lookup = {row["cal_date"]: row for row in vis_daily.to_dict(orient="records")}
+    period_code = {"All available": "all", "Test only": "test", "Training / Validation": "train"}[period_filter]
+    link_params: dict[str, str] = {
+        "dark": "1" if st.session_state.dark_mode else "0",
+        "sb": "1" if st.session_state.sidebar_hidden else "0",
+        "layer": "pm" if is_pm_layer else "pred",
+        "h": str(horizon),
+        "period": period_code,
+        "pal": str(pal_idx),
+        "basis": "target" if date_basis == "Target date" else "issue",
+        "agg": "mode" if agg_rule.startswith("Most") else "worst",
+        "eval": "1" if show_eval else "0",
+        "years": ",".join(str(y) for y in years_to_show),
+        "src": st.session_state.get("_active_src_mode", "demo"),
+    }
+    if link_params["src"] == "local" and st.session_state.get("_active_folder"):
+        link_params["folder"] = st.session_state._active_folder
+    if st.session_state.get("audience_choice"):
+        link_params["aud"] = st.session_state.audience_choice
+
     render_yearly_heatmap_card(
         daily_lookup=daily_lookup,
         years=years_to_show,
@@ -2036,48 +2636,122 @@ def main() -> None:
         palette_name=palette_name,
         horizon=horizon,
         is_demo=is_demo,
+        theme=theme,
         show_eval=show_eval,
+        selected_day=st.session_state.selected_day,
+        link_params=link_params,
     )
 
-    # Day inspector
+    with st.expander("Monthly risk distribution chart", expanded=False):
+        mix_fig = build_monthly_mix_chart(vis_daily, effective_layer, palette_name, theme)
+        if mix_fig is not None:
+            st.plotly_chart(mix_fig, **stretch_kwargs())
+
+    # Day inspector with quick event jump buttons and day-by-day scrubbing
     _html_block(
+        '<div id="day-inspector" class="inspector-head">'
+        '<div>'
         '<div class="section-kicker">Day Inspector</div>'
         '<div class="section-title">Inspect Any Day, 24-72h Outlook &amp; Guidance</div>'
+        '</div>'
+        '<a class="back-cal-link" href="#calendar-top">Back to calendar &uarr;</a>'
+        '</div>'
     )
-    available_dates = sorted(vis_daily["cal_date"].tolist())
-    default_day = date(2026, 9, 1) if date(2026, 9, 1) in daily_lookup else available_dates[-1]
 
-    col_d1, col_d2 = st.columns([1.4, 2.6])
+    peak_day = (
+        vis_daily.loc[vis_daily["pm_max"].idxmax(), "cal_date"]
+        if vis_daily["pm_max"].notna().any()
+        else available_dates[-1]
+    )
+    elevated_days = vis_daily[vis_daily["z"] >= 2]["cal_date"].tolist()
+    cur_pos = available_dates.index(st.session_state.selected_day)
+
+    jb1, jb2, jb3, jb4, jb5 = st.columns([0.95, 1.2, 1.2, 1.2, 0.95])
+    with jb1:
+        if st.button("< Prev", disabled=(cur_pos == 0), key="btn_prev_day", **stretch_kwargs()):
+            _qp_set_day(available_dates[cur_pos - 1])
+            st.rerun()
+    with jb2:
+        if st.button("Latest day", key="btn_latest_day", **stretch_kwargs()):
+            _qp_set_day(available_dates[-1])
+            st.rerun()
+    with jb3:
+        if st.button("Peak PM2.5", key="btn_peak_day", **stretch_kwargs()):
+            _qp_set_day(peak_day)
+            st.rerun()
+    with jb4:
+        if st.button("Next alert", disabled=(not elevated_days), key="btn_next_alert", **stretch_kwargs()):
+            later = [d for d in elevated_days if d > st.session_state.selected_day]
+            _qp_set_day(later[0] if later else elevated_days[0])
+            st.rerun()
+    with jb5:
+        if st.button("Next >", disabled=(cur_pos == len(available_dates) - 1), key="btn_next_day", **stretch_kwargs()):
+            _qp_set_day(available_dates[cur_pos + 1])
+            st.rerun()
+
+    col_d1, col_d2 = st.columns([1.3, 2.7])
     with col_d1:
         picked_date = st.date_input(
-            "Jump to date",
-            value=default_day,
+            "Or pick a custom date",
+            value=st.session_state.selected_day,
             min_value=available_dates[0],
             max_value=available_dates[-1],
+            help="Click any colored square on the calendar above, or select a custom date here.",
         )
-    if picked_date not in daily_lookup:
-        nearest = min(available_dates, key=lambda d: abs((d - picked_date).days))
-        st.caption(f"No data on {picked_date.strftime('%Y-%m-%d')}. Showing nearest available day: {nearest.strftime('%Y-%m-%d')}.")
-        selected_day = nearest
-    else:
-        selected_day = picked_date
+        if picked_date != st.session_state.selected_day:
+            if picked_date in daily_lookup:
+                st.session_state.pop("_nearest_note", None)
+                _qp_set_day(picked_date)
+            else:
+                nearest = min(available_dates, key=lambda d: abs((d - picked_date).days))
+                st.session_state._nearest_note = (
+                    f"No data on {picked_date.strftime('%Y-%m-%d')}. Showing nearest available day: {nearest.strftime('%Y-%m-%d')}."
+                )
+                _qp_set_day(nearest)
+            st.rerun()
+        if st.session_state.get("_nearest_note"):
+            st.caption(st.session_state._nearest_note)
 
+    selected_day = st.session_state.selected_day
+    info_sel = daily_lookup[selected_day]
+    pm_txt = (
+        f" &middot; Mean <b>{info_sel['pm_mean']:.1f}</b>, Peak <b>{info_sel['pm_max']:.1f}</b> ug/m3"
+        if pd.notna(info_sel["pm_mean"])
+        else ""
+    )
     with col_d2:
-        info_sel = daily_lookup[selected_day]
-        pm_txt = f" | Mean {info_sel['pm_mean']:.1f}, Max {info_sel['pm_max']:.1f} ug/m3" if pd.notna(info_sel["pm_mean"]) else ""
-        st.markdown(f"**{selected_day.strftime('%A, %B %d, %Y')}**  \nStatus: **{info_sel['label']}**{pm_txt} ({info_sel['n_hours']}h)")
+        _html_block(
+            f"""
+            <div class="day-banner">
+                <div>
+                    <div class="day-banner-date">{selected_day.strftime("%A, %B %d, %Y")}</div>
+                    <div class="day-banner-meta">{info_sel["tip_status"]}{pm_txt} &middot; {info_sel["cov_pct"]}% coverage</div>
+                </div>
+            </div>
+            """
+        )
 
     render_horizon_outlook(
         replay_df, ready_df, alerts_df, selected_day, date_basis, period_filter,
-        effective_layer, agg_rule, palette_name, is_demo=is_demo,
+        effective_layer, agg_rule, palette_name, theme, is_demo=is_demo,
     )
 
-    render_advisories(daily_lookup[selected_day]["label"])
+    aud_options = ["All", "Residents", "Schools", "Local Government"]
+    qp_aud = _qp_get("aud", "All")
+    audience_choice = st.radio(
+        "Audience guidance",
+        aud_options,
+        index=aud_options.index(qp_aud) if qp_aud in aud_options else 0,
+        horizontal=True,
+        key="audience_choice",
+        label_visibility="collapsed",
+    )
+    render_advisories(info_sel["label"], audience_filter=audience_choice)
 
     day_df = vis_hourly[vis_hourly["cal_date"] == selected_day].copy()
-    render_hourly_capsules(day_df, date_basis, effective_layer, palette_name, show_eval=show_eval)
+    render_hourly_capsules(day_df, date_basis, effective_layer, palette_name, theme, show_eval=show_eval)
 
-    trend_fig = build_pm25_trend(day_df, date_basis)
+    trend_fig = build_pm25_trend(day_df, date_basis, theme)
     if trend_fig is not None:
         st.plotly_chart(trend_fig, **stretch_kwargs())
 
@@ -2099,8 +2773,8 @@ def main() -> None:
         st.dataframe(table_df, **stretch_kwargs(), hide_index=True)
 
     export_cols = [
-        "cal_date", "label", "n_hours", "pm_mean", "pm_max",
-        "pred_good", "pred_fair", "pred_unh", "act_unh", "warn_hours",
+        "cal_date", "label", "n_hours", "cov_pct", "pm_mean", "pm_max",
+        "pred_good", "pred_fair", "pred_unh", "act_unh", "warn_hours", "warn_pct",
     ]
     st.download_button(
         "Download daily heatmap CSV",
