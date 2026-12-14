@@ -5,12 +5,10 @@ PM2.5 levels for Ortigas station, Mandaluyong City (OpenAQ location 3015285)
 using stacked yearly Mon-Sun calendar heatmaps.
 Designed for residents, schools, and local government.
 
-Reads exported CSV outputs from the AQI Watch notebook pipeline, or launches
-immediately with built-in placeholder data (14 Aug 2024 to 23 Nov 2026) when
-CSVs are not yet present:
+Reads exported CSV outputs from the AQI Watch notebook pipeline:
   - evaluation/replay_forecasts.csv        (3-class Logistic Regression forecasts)
   - data/model_ready_hourly.csv            (optional: actual targets & PM2.5)
-  - ensemble_binary/alert_predictions.csv  (optional: 24h warning ensemble votes)
+  - warning/warning_forecasts.csv          (optional: early warnings & unhealthy score)
 
 Run:
     streamlit run streamlit_app.py
@@ -184,12 +182,12 @@ DISCRETE_PALETTES: dict[str, dict[str, dict[int, tuple[str, str, str]]]] = {
             1: ("Good (0 to 25 ug/m3)", "#38A5E8", "#FFFFFF"),
             2: ("Fair (25.1 to 35 ug/m3)", "#F5B041", "#1B2631"),
             3: ("Unhealthy+ (> 35 ug/m3)", "#D35400", "#FFFFFF"),
-            4: ("24h ensemble warning (>= 2/3)", "#8E1616", "#FFFFFF"),
+            4: ("Early warning flagged", "#8E1616", "#FFFFFF"),
         },
         "warning": {
             0: ("No data", "#E9EEF5", "#8295B0"),
-            1: ("No warning (< 2/3 votes)", "#38A5E8", "#FFFFFF"),
-            2: ("Warning flagged (>= 2/3)", "#8E1616", "#FFFFFF"),
+            1: ("No early warning", "#38A5E8", "#FFFFFF"),
+            2: ("Early warning flagged", "#8E1616", "#FFFFFF"),
         },
     },
     "Blue & white scale": {
@@ -204,12 +202,12 @@ DISCRETE_PALETTES: dict[str, dict[str, dict[int, tuple[str, str, str]]]] = {
             1: ("Good (0 to 25 ug/m3)", "#93C5FD", "#082047"),
             2: ("Fair (25.1 to 35 ug/m3)", "#3B82F6", "#FFFFFF"),
             3: ("Unhealthy+ (> 35 ug/m3)", "#1D4ED8", "#FFFFFF"),
-            4: ("24h ensemble warning (>= 2/3)", "#0F265C", "#FFFFFF"),
+            4: ("Early warning flagged", "#0F265C", "#FFFFFF"),
         },
         "warning": {
             0: ("No data", "#E9EEF5", "#8295B0"),
-            1: ("No warning (< 2/3 votes)", "#93C5FD", "#082047"),
-            2: ("Warning flagged (>= 2/3)", "#0F265C", "#FFFFFF"),
+            1: ("No early warning", "#93C5FD", "#082047"),
+            2: ("Early warning flagged", "#0F265C", "#FFFFFF"),
         },
     },
     "Classic DENR (Green-Red)": {
@@ -224,12 +222,12 @@ DISCRETE_PALETTES: dict[str, dict[str, dict[int, tuple[str, str, str]]]] = {
             1: ("Good (0 to 25 ug/m3)", "#2F9E73", "#FFFFFF"),
             2: ("Fair (25.1 to 35 ug/m3)", "#F2B632", "#1A2530"),
             3: ("Unhealthy+ (> 35 ug/m3)", "#D9532F", "#FFFFFF"),
-            4: ("24h ensemble warning (>= 2/3)", "#8B1A1A", "#FFFFFF"),
+            4: ("Early warning flagged", "#8B1A1A", "#FFFFFF"),
         },
         "warning": {
             0: ("No data", "#E9EEF5", "#8295B0"),
-            1: ("No warning (< 2/3 votes)", "#2F9E73", "#FFFFFF"),
-            2: ("Warning flagged (>= 2/3)", "#8B1A1A", "#FFFFFF"),
+            1: ("No early warning", "#2F9E73", "#FFFFFF"),
+            2: ("Early warning flagged", "#8B1A1A", "#FFFFFF"),
         },
     },
 }
@@ -249,6 +247,11 @@ ADVISORIES: dict[str, dict[str, str]] = {
         "Residents": "Elevated PM2.5 (> 35 ug/m3). Limit prolonged outdoor exposure along busy Ortigas corridors, close windows during haze, and wear a well-fitting mask outdoors.",
         "Schools": "Move strenuous PE and athletic practices indoors, keep vulnerable students in filtered spaces, and notify parents early.",
         "Local Government": "Coordinate with Mandaluyong health offices to issue proactive public advisories and cross-check against official DENR-EMB bulletins.",
+    },
+    "Early warning": {
+        "Residents": "Early warning triggered (unhealthy risk score met the alert threshold). Plan ahead for reduced outdoor time, especially for children, seniors, and sensitive commuters.",
+        "Schools": "Flag outdoor activities for possible indoor relocation and review asthma or health-office readiness ahead of time.",
+        "Local Government": "Treat as an early watch signal rather than a confirmed alert. Verify live DENR-EMB and nearby station readings before issuing formal notices.",
     },
     "24h ensemble warning": {
         "Residents": "Experimental 24h warning triggered (>= 2 of 3 models vote unhealthy). Plan ahead for reduced outdoor time, especially for children, seniors, and sensitive commuters.",
@@ -276,6 +279,7 @@ SHORT_TIPS: dict[str, str] = {
     "Good": "Safe for routine outdoor activities.",
     "Fair": "Sensitive groups should pace outdoor exertion.",
     "Unhealthy or worse": "Limit prolonged outdoor exposure.",
+    "Early warning": "Early watch: plan for possible poor air.",
     "24h ensemble warning": "Early watch: plan for possible poor air.",
     "Warning flagged": "Early watch: plan for possible poor air.",
     "No warning": "No warning watch active.",
@@ -1324,8 +1328,8 @@ def render_top_bar() -> None:
             st.rerun()
 
 
-def render_hero(is_demo: bool) -> None:
-    badge = "Placeholder Data Mode" if is_demo else "Saved Snapshot Loaded"
+def render_hero() -> None:
+    badge = "Saved Snapshot Loaded"
     _html_block(
         f"""
         <div class="hero-shell">
@@ -1349,7 +1353,7 @@ def render_hero(is_demo: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Data loading & full-span placeholder generator (2024-2026)
+# Data loading
 # ---------------------------------------------------------------------------
 
 
@@ -1373,6 +1377,7 @@ def discover_default_folder() -> str:
         if folder and (
             (folder / "evaluation" / "replay_forecasts.csv").exists()
             or (folder / "data" / "model_ready_hourly.csv").exists()
+            or (folder / "warning" / "warning_forecasts.csv").exists()
         ):
             return str(folder)
     return str(cwd)
@@ -1417,16 +1422,129 @@ def load_model_ready(source: Any) -> pd.DataFrame:
     return df.sort_values("issue_ts").reset_index(drop=True)
 
 
-def load_alert_predictions(source: Any) -> pd.DataFrame:
+def _parse_horizon_val(val: Any) -> float:
+    if pd.isna(val):
+        return np.nan
+    digits = "".join(ch for ch in str(val) if ch.isdigit())
+    return float(int(digits)) if digits else np.nan
+
+
+def load_warning_forecasts(source: Any) -> pd.DataFrame:
+    """Load warning/warning_forecasts.csv (long or wide format) or legacy alert_predictions.csv."""
     df = read_csv_cached(source).copy()
-    required = ["period", "horizon", "issue_hour", "unhealthy", "Majority vote"] + VOTER_COLS
-    validate_columns(df, required, "alert_predictions.csv")
-    df["issue_ts"] = parse_manila_ts(df["issue_hour"])
-    df["horizon"] = pd.to_numeric(df["horizon"], errors="coerce").astype("Int64")
-    for col in ["unhealthy", "Majority vote"] + VOTER_COLS:
-        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).astype(int)
-    df = df.dropna(subset=["issue_ts", "horizon"]).reset_index(drop=True)
-    return df
+    cols = list(df.columns)
+    lower_map = {c.strip().lower(): c for c in cols}
+
+    # Legacy ensemble_binary/alert_predictions.csv support
+    if "Majority vote" in cols and all(v in cols for v in VOTER_COLS):
+        ts_col = lower_map.get("issue_hour") or lower_map.get("datetime_local")
+        if not ts_col or "horizon" not in lower_map:
+            raise ValueError("alert_predictions.csv is missing issue_hour or horizon column.")
+        out = pd.DataFrame({
+            "issue_ts": parse_manila_ts(df[ts_col]),
+            "horizon": df[lower_map["horizon"]].map(_parse_horizon_val).astype("Int64"),
+            "period": df[lower_map["period"]].astype(str) if "period" in lower_map else "Test",
+            "early_warning": pd.to_numeric(df["Majority vote"], errors="coerce").fillna(0).astype(int),
+            "unhealthy_score": np.nan,
+            "threshold": np.nan,
+        })
+        if "unhealthy" in lower_map:
+            out["unhealthy"] = pd.to_numeric(df[lower_map["unhealthy"]], errors="coerce").astype("Int64")
+        for v in VOTER_COLS:
+            out[v] = pd.to_numeric(df[v], errors="coerce").fillna(0).astype(int)
+        out["warning_source"] = "ensemble"
+        return out.dropna(subset=["issue_ts", "horizon"]).reset_index(drop=True)
+
+    # Locate timestamp column
+    ts_col = None
+    for cand in ("datetime_local", "issue_hour", "issue_ts", "issue_time", "datetime", "timestamp", "date"):
+        if cand in lower_map:
+            ts_col = lower_map[cand]
+            break
+    if ts_col is None:
+        raise ValueError(
+            "warning_forecasts.csv needs a timestamp column (e.g. datetime_local or issue_hour). "
+            f"Found: {', '.join(cols)}"
+        )
+
+    period_col = lower_map.get("period") or lower_map.get("split")
+    thresh_col = lower_map.get("threshold") or lower_map.get("warning_threshold")
+    unh_col = lower_map.get("unhealthy") or lower_map.get("is_unhealthy") or lower_map.get("actual_unhealthy")
+
+    # Long format: has a horizon column
+    if "horizon" in lower_map or "horizon_h" in lower_map or "lead_time" in lower_map:
+        h_col = lower_map.get("horizon") or lower_map.get("horizon_h") or lower_map.get("lead_time")
+        score_col = next(
+            (lower_map[c] for c in ("unhealthy_score", "risk_score", "prob_unhealthy", "unhealthy_prob", "score") if c in lower_map),
+            None,
+        )
+        flag_col = next(
+            (lower_map[c] for c in ("early_warning", "warning_flag", "warning", "alert", "flag") if c in lower_map),
+            None,
+        )
+        if score_col is None and flag_col is None:
+            raise ValueError(
+                "warning_forecasts.csv is missing 'unhealthy_score' and 'early_warning' columns. "
+                f"Found: {', '.join(cols)}"
+            )
+        thresh_vals = pd.to_numeric(df[thresh_col], errors="coerce").fillna(0.05) if thresh_col else 0.05
+        scores = pd.to_numeric(df[score_col], errors="coerce") if score_col else pd.Series(np.nan, index=df.index)
+        if flag_col is not None:
+            raw_flag = df[flag_col]
+            if raw_flag.dtype == bool:
+                flags = raw_flag.astype(int)
+            else:
+                flags = pd.to_numeric(
+                    raw_flag.replace({"True": 1, "False": 0, "true": 1, "false": 0, "Yes": 1, "No": 0}),
+                    errors="coerce",
+                )
+            flags = flags.where(flags.notna(), (scores >= thresh_vals).astype(float))
+        else:
+            flags = (scores >= thresh_vals).astype(float)
+
+        out = pd.DataFrame({
+            "issue_ts": parse_manila_ts(df[ts_col]),
+            "horizon": df[h_col].map(_parse_horizon_val).astype("Int64"),
+            "period": df[period_col].astype(str) if period_col else "All",
+            "early_warning": flags.astype(float),
+            "unhealthy_score": scores.astype(float),
+            "threshold": thresh_vals if isinstance(thresh_vals, pd.Series) else float(thresh_vals),
+            "warning_source": "score",
+        })
+        if unh_col is not None:
+            out["unhealthy"] = pd.to_numeric(df[unh_col], errors="coerce").astype("Int64")
+        return out.dropna(subset=["issue_ts", "horizon"]).reset_index(drop=True)
+
+    # Wide format: e.g. unhealthy_score_24h / early_warning_24h
+    wide_frames = []
+    for h in HORIZONS:
+        s_col = next(
+            (lower_map[c] for c in (f"unhealthy_score_{h}h", f"unhealthy_score {h}h", f"score_{h}h", f"prob_unhealthy_{h}h") if c in lower_map),
+            None,
+        )
+        f_col = next(
+            (lower_map[c] for c in (f"early_warning_{h}h", f"early_warning {h}h", f"warning_{h}h", f"alert_{h}h") if c in lower_map),
+            None,
+        )
+        if s_col is None and f_col is None:
+            continue
+        scores = pd.to_numeric(df[s_col], errors="coerce") if s_col else pd.Series(np.nan, index=df.index)
+        flags = pd.to_numeric(df[f_col], errors="coerce") if f_col else (scores >= 0.05).astype(float)
+        wide_frames.append(pd.DataFrame({
+            "issue_ts": parse_manila_ts(df[ts_col]),
+            "horizon": pd.Series([h] * len(df), dtype="Int64"),
+            "period": df[period_col].astype(str) if period_col else "All",
+            "early_warning": flags.astype(float),
+            "unhealthy_score": scores.astype(float),
+            "threshold": 0.05,
+            "warning_source": "score",
+        }))
+    if not wide_frames:
+        raise ValueError(
+            "Could not recognize warning_forecasts.csv format (expected horizon + early_warning/unhealthy_score). "
+            f"Found: {', '.join(cols)}"
+        )
+    return pd.concat(wide_frames, ignore_index=True).dropna(subset=["issue_ts", "horizon"]).reset_index(drop=True)
 
 
 def _pm25_to_class(val: float) -> str:
@@ -1435,103 +1553,6 @@ def _pm25_to_class(val: float) -> str:
     if val <= 35.0:
         return "Fair"
     return "Unhealthy or worse"
-
-
-@st.cache_data(show_spinner=False)
-def generate_placeholder_data(
-    seed: int = 42,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Generate synthetic 2024-2026 hourly data matching the Ortigas study span."""
-    rng = np.random.default_rng(seed)
-    full_range = pd.date_range("2024-08-14 00:00", "2026-11-23 23:00", freq="h", tz=LOCAL_TZ)
-    n_total = len(full_range)
-
-    doy = full_range.dayofyear.values
-    hours = full_range.hour.values
-    seasonal = 4.6 * np.cos((doy - 52) * 2 * np.pi / 365.25)
-    diurnal = 3.1 * np.cos((hours - 8) * np.pi / 12.0)
-
-    noise = np.zeros(n_total)
-    for i in range(1, n_total):
-        noise[i] = 0.955 * noise[i - 1] + rng.normal(0.0, 2.05)
-
-    pm25 = 16.0 + seasonal + diurnal + noise
-    for center_str, width_h, amp in [
-        ("2025-01-01 03:00", 12, 42.0),
-        ("2025-02-07 10:00", 18, 17.0),
-        ("2025-03-09 09:00", 18, 16.0),
-        ("2026-01-01 04:00", 13, 44.0),
-        ("2026-02-20 09:00", 18, 16.5),
-        ("2026-09-01 12:00", 18, 41.0),
-    ]:
-        dh = (full_range - pd.Timestamp(center_str, tz=LOCAL_TZ)).total_seconds() / 3600.0
-        pm25 += amp * np.exp(-0.5 * (dh / width_h) ** 2)
-
-    pm25 = np.clip(pm25, 4.0, 92.0)
-    s_pm24 = pd.Series(pm25, index=full_range).rolling(24, min_periods=18).mean().bfill().round(2)
-
-    targets = {
-        h: s_pm24.shift(-h).map(lambda v: _pm25_to_class(v) if pd.notna(v) else np.nan)
-        for h in HORIZONS
-    }
-
-    outage = (full_range >= "2026-05-10 00:00") & (full_range <= "2026-05-17 23:00")
-    keep = targets[72].notna() & (~outage)
-    ts = full_range[keep]
-    pm24_vals = s_pm24[keep].values
-    test_start = pd.Timestamp("2026-08-20 00:00", tz=LOCAL_TZ)
-    gap_start = test_start - pd.Timedelta(hours=72)
-    splits = np.where(ts >= test_start, "test", "train")
-    not_in_gap = ~((ts >= gap_start) & (ts < test_start))
-
-    ts = ts[not_in_gap]
-    pm24_vals = pm24_vals[not_in_gap]
-    splits = splits[not_in_gap]
-    n = len(ts)
-    iso = [t.isoformat() for t in ts]
-
-    ready_df = pd.DataFrame({
-        "datetime_local": iso,
-        "issue_ts": ts,
-        "split": splits,
-        "pm25_24h": pm24_vals,
-        "risk_class": [_pm25_to_class(v) for v in pm24_vals],
-        "target_24h": targets[24].loc[ts].values,
-        "target_48h": targets[48].loc[ts].values,
-        "target_72h": targets[72].loc[ts].values,
-        "pm25_interpolated": (rng.random(n) < 0.04).astype(int),
-    }).reset_index(drop=True)
-
-    replay_dict: dict[str, Any] = {"datetime_local": iso, "issue_ts": ts}
-    for h in HORIZONS:
-        shifted_vals = s_pm24.shift(-h).loc[ts].values
-        pred_sig = 0.80 * shifted_vals + 0.20 * 16.5 + rng.normal(0.0, 2.0, size=n)
-        pred_sig = np.minimum(pred_sig, 34.5)
-        replay_dict[f"Logistic Regression {h}h"] = [_pm25_to_class(v) for v in pred_sig]
-    replay_df = pd.DataFrame(replay_dict).reset_index(drop=True)
-
-    actual_24_vals = s_pm24.shift(-24).loc[ts].values
-    unhealthy_24 = (actual_24_vals > 35.0).astype(int)
-    svm_v = ((actual_24_vals > 32.0) | (rng.random(n) < 0.022)).astype(int)
-    cen_v = ((actual_24_vals > 33.0) | (rng.random(n) < 0.026)).astype(int)
-    lgb_v = ((actual_24_vals > 36.5) | (rng.random(n) < 0.014)).astype(int)
-    maj_v = ((svm_v + cen_v + lgb_v) >= 2).astype(int)
-    periods = np.where(splits == "test", "Test", "Validation 1")
-
-    alerts_df = pd.DataFrame({
-        "period": periods,
-        "horizon": pd.Series([24] * n, dtype="Int64"),
-        "issue_hour": iso,
-        "issue_ts": ts,
-        "target_hour": [(t + pd.Timedelta(hours=24)).isoformat() for t in ts],
-        "unhealthy": unhealthy_24,
-        "Linear SVM": svm_v,
-        "Nearest centroid": cen_v,
-        "LightGBM": lgb_v,
-        "Majority vote": maj_v,
-    }).reset_index(drop=True)
-
-    return replay_df, ready_df, alerts_df
 
 
 # ---------------------------------------------------------------------------
@@ -1546,7 +1567,6 @@ def build_hourly_view(
     horizon: int,
     date_basis: str,
     period_filter: str,
-    is_demo: bool = False,
 ) -> pd.DataFrame:
     lr_col = f"Logistic Regression {horizon}h"
     target_col = f"target_{horizon}h"
@@ -1564,7 +1584,7 @@ def build_hourly_view(
             ].rename(columns={target_col: "actual_class"})
         )
 
-    if replay_df is not None and (period_filter in ("All available", "Test only") or is_demo):
+    if replay_df is not None and period_filter in ("All available", "Test only"):
         base_lr = replay_df[["issue_ts", lr_col]].rename(columns={lr_col: "pred_class"})
         if period_filter == "Test only" and ready_df is not None:
             test_ts = set(ready_df.loc[ready_df["split"] == "test", "issue_ts"])
@@ -1576,11 +1596,25 @@ def build_hourly_view(
 
     if alerts_df is not None:
         sub_alert = alerts_df[alerts_df["horizon"] == horizon].copy()
-        if period_filter == "Test only":
-            sub_alert = sub_alert[sub_alert["period"] == "Test"]
-        elif period_filter == "Training / Validation":
-            sub_alert = sub_alert[sub_alert["period"] != "Test"]
-        alert_keep = ["issue_ts", "period", "unhealthy", "Majority vote"] + VOTER_COLS
+        if "period" in sub_alert.columns:
+            p_low = sub_alert["period"].astype(str).str.lower()
+            has_split_labels = p_low.isin(["test", "train", "validation", "validation 1", "validation 2", "val"]).any()
+            if has_split_labels:
+                if period_filter == "Test only":
+                    sub_alert = sub_alert[p_low == "test"]
+                elif period_filter == "Training / Validation":
+                    sub_alert = sub_alert[p_low != "test"]
+            elif ready_df is not None:
+                if period_filter == "Test only":
+                    keep_ts = set(ready_df.loc[ready_df["split"] == "test", "issue_ts"])
+                    sub_alert = sub_alert[sub_alert["issue_ts"].isin(keep_ts)]
+                elif period_filter == "Training / Validation":
+                    keep_ts = set(ready_df.loc[ready_df["split"] == "train", "issue_ts"])
+                    sub_alert = sub_alert[sub_alert["issue_ts"].isin(keep_ts)]
+        alert_keep = [
+            c for c in (["issue_ts", "early_warning", "unhealthy_score", "threshold", "warning_source"] + VOTER_COLS)
+            if c in sub_alert.columns
+        ]
         frames_present.append(sub_alert[alert_keep].drop_duplicates("issue_ts", keep="last"))
 
     if not frames_present:
@@ -1606,12 +1640,18 @@ def build_hourly_view(
     merged["pred_code"] = merged["pred_class"].map(CLASS_TO_CODE)
     merged["actual_code"] = merged["actual_class"].map(CLASS_TO_CODE)
 
-    if "Majority vote" in merged.columns:
-        has_mv = merged["Majority vote"].notna()
-        merged["warning_flag"] = merged["Majority vote"].where(has_mv, np.nan).astype(float)
-        merged["vote_sum"] = merged[VOTER_COLS].sum(axis=1, min_count=1).where(has_mv, np.nan).astype(float)
+    if "early_warning" in merged.columns:
+        has_ew = merged["early_warning"].notna()
+        merged["warning_flag"] = merged["early_warning"].where(has_ew, np.nan).astype(float)
     else:
         merged["warning_flag"] = np.nan
+    if "unhealthy_score" not in merged.columns:
+        merged["unhealthy_score"] = np.nan
+    if "threshold" not in merged.columns:
+        merged["threshold"] = np.nan
+    if all(v in merged.columns for v in VOTER_COLS):
+        merged["vote_sum"] = merged[VOTER_COLS].sum(axis=1, min_count=1).astype(float)
+    else:
         merged["vote_sum"] = np.nan
 
     return merged
@@ -1651,6 +1691,7 @@ def _format_share_pct(good: int, fair: int, unh: int) -> str:
 def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.DataFrame:
     rows = []
     has_warnings = hourly_df["warning_flag"].notna().any()
+    has_scores = "unhealthy_score" in hourly_df.columns and hourly_df["unhealthy_score"].notna().any()
     has_pm25 = hourly_df["pm25_24h"].notna().any()
     today_manila = pd.Timestamp.now(tz=LOCAL_TZ).date()
 
@@ -1667,6 +1708,11 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
         act_unh = int((grp["actual_code"] == 2).sum())
 
         warn_hours = int((grp["warning_flag"] == 1).sum()) if has_warnings else 0
+        score_vals = grp["unhealthy_score"].dropna() if has_scores else pd.Series(dtype=float)
+        score_mean = float(score_vals.mean()) if not score_vals.empty else np.nan
+        score_max = float(score_vals.max()) if not score_vals.empty else np.nan
+        thr_vals = grp["threshold"].dropna() if "threshold" in grp.columns else pd.Series(dtype=float)
+        warn_thr = float(thr_vals.iloc[0]) if not thr_vals.empty else np.nan
         pm_mean = float(grp["pm25_24h"].mean()) if has_pm25 and grp["pm25_24h"].notna().any() else np.nan
         pm_max = float(grp["pm25_24h"].max()) if has_pm25 and grp["pm25_24h"].notna().any() else np.nan
 
@@ -1682,7 +1728,7 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
             metric_val = np.nan
             if warn_hours > 0 and (pd.isna(pred_code) or int(pred_code) < 2):
                 z_val = 4
-                label = "24h ensemble warning"
+                label = "Early warning"
             elif pd.notna(pred_code):
                 z_val = int(pred_code) + 1
                 label = CODE_TO_CLASS[int(pred_code)]
@@ -1742,6 +1788,9 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
                 if layer == "Combined (LR + 24h warning)" and warn_hours > 0:
                     pub_lines.append(f"Early warning: <b>{warn_pct}%</b> of day")
 
+        if pd.notna(score_max):
+            pub_lines.append(f"Unhealthy score: <b>{score_max * 100:.1f}%</b> peak ({score_mean * 100:.1f}% avg)")
+
         if n_hours < 24:
             pub_lines.append(f"Data coverage: {cov_pct}% of day")
 
@@ -1756,7 +1805,10 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
         if act_good + act_fair + act_unh > 0:
             eval_lines.append(f"Actual: {act_good}h Good &middot; {act_fair}h Fair &middot; {act_unh}h Unhealthy+")
         if warn_scored > 0:
-            eval_lines.append(f"24h warnings (&ge;2/3): <b>{warn_hours}h</b> ({warn_pct}%)")
+            thr_txt = f" (&ge;{warn_thr:g})" if pd.notna(warn_thr) else " (&ge;2/3)"
+            eval_lines.append(f"Early warnings{thr_txt}: <b>{warn_hours}h</b> ({warn_pct}%)")
+        if pd.notna(score_max):
+            eval_lines.append(f"Raw score: <b>{score_max:.3f}</b> peak &middot; {score_mean:.3f} avg")
 
         eval_html = (
             '<div class="hm-tip-sep">'
@@ -1778,6 +1830,8 @@ def aggregate_daily(hourly_df: pd.DataFrame, layer: str, agg_rule: str) -> pd.Da
             "act_unh": act_unh,
             "warn_hours": warn_hours,
             "warn_pct": warn_pct,
+            "score_mean": score_mean,
+            "score_max": score_max,
             "pm_mean": pm_mean,
             "pm_max": pm_max,
             "tip_date": day.strftime("%a, %b %d, %Y"),
@@ -1834,7 +1888,6 @@ def render_yearly_heatmap_card(
     layer: str,
     palette_name: str,
     horizon: int,
-    is_demo: bool,
     theme: dict[str, str],
     show_eval: bool = False,
     selected_day: date | None = None,
@@ -1875,8 +1928,8 @@ def render_yearly_heatmap_card(
         title_txt = f"AQI Watch: Ortigas Station Predicted Risk Heatmap ({year_span})"
         if layer == "24h warning ensemble":
             sub_txt = (
-                f"{horizon}-hour early warning ensemble &middot; "
-                f"Ortigas, Mandaluyong City &middot; &ge;2 of 3 models voting unhealthy"
+                f"{horizon}-hour early warning layer &middot; "
+                f"Ortigas, Mandaluyong City &middot; Flagged when unhealthy score meets threshold"
             )
         else:
             sub_txt = (
@@ -1990,9 +2043,7 @@ def render_yearly_heatmap_card(
         else ""
     )
     foot = (
-        f"Note: Placeholder synthetic replay shown (14 Aug 2024 to 23 Nov 2026). Hover any square for details, or click a day to open it in the Day Inspector.{sel_note}"
-        if is_demo
-        else f"Note: Neutral squares indicate missing observations, gap hours, or dates outside the selected period. Hover any square for details, or click a day to open it in the Day Inspector.{sel_note}"
+        f"Note: Neutral squares indicate missing observations, gap hours, or dates outside the selected period. Hover any square for details, or click a day to open it in the Day Inspector.{sel_note}"
     )
 
     _html_block(
@@ -2041,7 +2092,7 @@ def build_monthly_mix_chart(
             (3, "Unhealthy+", dpal[3][1]),
         ]
         if 4 in dpal and (df["z"] == 4).any():
-            series_defs.append((4, "24h warning", dpal[4][1]))
+            series_defs.append((4, "Early warning", dpal[4][1]))
 
     for code, name, color in series_defs:
         counts = df[df["z"] == code].groupby("ym").size().reindex(ym_keys, fill_value=0)
@@ -2094,22 +2145,22 @@ def render_horizon_outlook(
     agg_rule: str,
     palette_name: str,
     theme: dict[str, str],
-    is_demo: bool,
 ) -> None:
     cards_html = []
     for h in HORIZONS:
+        has_h_warn = alerts_df is not None and bool((alerts_df["horizon"] == h).any())
         if layer_key == "Daily Mean PM2.5 (ug/m3)":
             h_layer = (
                 "Combined (LR + 24h warning)"
-                if (h == 24 and alerts_df is not None and replay_df is not None)
+                if (has_h_warn and replay_df is not None)
                 else ("Logistic Regression (3-class)" if replay_df is not None else "24h warning ensemble")
             )
-        elif layer_key == "Combined (LR + 24h warning)" and h != 24:
+        elif layer_key == "Combined (LR + 24h warning)" and not has_h_warn:
             h_layer = "Logistic Regression (3-class)"
         else:
             h_layer = layer_key
 
-        hdf = build_hourly_view(replay_df, ready_df, alerts_df, h, date_basis, period_filter, is_demo=is_demo)
+        hdf = build_hourly_view(replay_df, ready_df, alerts_df, h, date_basis, period_filter)
         dpal = active_discrete_palette(h_layer, palette_name, theme)
         if hdf.empty:
             code, label, sub = 0, "No data", "No records"
@@ -2123,7 +2174,9 @@ def render_horizon_outlook(
                 label = row["label"]
                 cov = min(100, round(row["n_hours"] / 24.0 * 100))
                 sub = f"{cov}% day coverage"
-                if h == 24 and row["warn_hours"] > 0:
+                if pd.notna(row.get("score_max", np.nan)):
+                    sub += f" · Peak {row['score_max'] * 100:.1f}%"
+                if row["warn_hours"] > 0:
                     sub += f" · {row['warn_pct']}% warning"
         _, bg, fg = dpal[code]
         cards_html.append(
@@ -2196,13 +2249,15 @@ def render_hourly_capsules(
                 if layer == "24h warning ensemble":
                     hr_status = ("Warning flagged" if row["warning_flag"] == 1 else "No warning") if pd.notna(row["warning_flag"]) else "No data"
                 elif layer == "Combined (LR + 24h warning)" and row["warning_flag"] == 1 and (pd.isna(row["pred_code"]) or int(row["pred_code"]) < 2):
-                    hr_status = "24h ensemble warning"
+                    hr_status = "Early warning"
                 else:
                     hr_status = str(row["pred_class"]) if pd.notna(row["pred_class"]) else "No data"
 
             parts = [f"Status: {hr_status}"]
             if pd.notna(row["pm25_24h"]):
                 parts.append(f"24h PM2.5: {row['pm25_24h']:.1f} ug/m3")
+            if "unhealthy_score" in row.index and pd.notna(row["unhealthy_score"]):
+                parts.append(f"Unhealthy score: {row['unhealthy_score'] * 100:.1f}%")
             if show_eval:
                 parts.append(f"Issued: {row['issue_ts'].strftime('%Y-%m-%d %H:%M')}")
                 parts.append(f"Target: {row['target_ts'].strftime('%Y-%m-%d %H:%M')}")
@@ -2210,7 +2265,9 @@ def render_hourly_capsules(
                     parts.append(f"LR: {row['pred_class']}")
                 if pd.notna(row["actual_class"]):
                     parts.append(f"Actual: {row['actual_class']}")
-                if pd.notna(row["warning_flag"]):
+                if "unhealthy_score" in row.index and pd.notna(row["unhealthy_score"]):
+                    parts.append(f"Raw score: {row['unhealthy_score']:.4f}")
+                if pd.notna(row["vote_sum"]):
                     parts.append(f"Votes: {int(row['vote_sum'])}/3")
 
         hr_12 = "12 AM" if hr == 0 else ("12 PM" if hr == 12 else (f"{hr} AM" if hr < 12 else f"{hr - 12} PM"))
@@ -2299,34 +2356,30 @@ def build_pm25_trend(day_df: pd.DataFrame, date_basis: str, theme: dict[str, str
 
 
 def load_inputs_from_sidebar() -> tuple[
-    pd.DataFrame | None, pd.DataFrame | None, pd.DataFrame | None, bool
+    pd.DataFrame | None, pd.DataFrame | None, pd.DataFrame | None
 ]:
     st.sidebar.header("Data Source")
     default_folder = discover_default_folder()
     has_local = (
         (Path(default_folder) / "evaluation" / "replay_forecasts.csv").exists()
         or (Path(default_folder) / "data" / "model_ready_hourly.csv").exists()
+        or (Path(default_folder) / "warning" / "warning_forecasts.csv").exists()
     )
-    mode_options = ["Demo placeholder data", "Local folder", "Upload files"]
+    mode_options = ["Local folder", "Upload files"]
     qp_src = _qp_get("src", "")
-    if qp_src == "demo":
-        default_mode_idx = 0
-    elif qp_src == "local":
+    if qp_src == "upload":
         default_mode_idx = 1
+    elif qp_src == "local":
+        default_mode_idx = 0
     else:
-        default_mode_idx = 1 if has_local else 0
+        default_mode_idx = 0 if has_local else 1
 
     mode = st.sidebar.radio(
         "Load data from",
         mode_options,
         index=default_mode_idx,
     )
-    st.session_state._active_src_mode = "local" if mode == "Local folder" else ("demo" if mode == "Demo placeholder data" else "upload")
-
-    if mode == "Demo placeholder data":
-        replay_df, ready_df, alerts_df = generate_placeholder_data()
-        st.sidebar.caption("Using synthetic sample data (14 Aug 2024 to 23 Nov 2026). Switch modes once your CSVs are ready.")
-        return replay_df, ready_df, alerts_df, True
+    st.session_state._active_src_mode = "local" if mode == "Local folder" else "upload"
 
     replay_df = ready_df = alerts_df = None
     replay_src = ready_src = alerts_src = None
@@ -2336,7 +2389,7 @@ def load_inputs_from_sidebar() -> tuple[
         folder_str = st.sidebar.text_input(
             "AQI_Watch folder path",
             value=qp_folder if qp_folder else default_folder,
-            help="Folder containing data/, evaluation/, and ensemble_binary/ subfolders.",
+            help="Folder containing data/, evaluation/, and warning/ subfolders.",
         )
         st.session_state._active_folder = folder_str
         folder = Path(folder_str).expanduser()
@@ -2344,17 +2397,24 @@ def load_inputs_from_sidebar() -> tuple[
             replay_src = folder / "evaluation" / "replay_forecasts.csv"
         if (folder / "data" / "model_ready_hourly.csv").exists():
             ready_src = folder / "data" / "model_ready_hourly.csv"
-        if (folder / "ensemble_binary" / "alert_predictions.csv").exists():
+        if (folder / "warning" / "warning_forecasts.csv").exists():
+            alerts_src = folder / "warning" / "warning_forecasts.csv"
+            st.session_state._warn_filename = "warning_forecasts.csv"
+        elif (folder / "ensemble_binary" / "alert_predictions.csv").exists():
             alerts_src = folder / "ensemble_binary" / "alert_predictions.csv"
+            st.session_state._warn_filename = "alert_predictions.csv"
+        else:
+            st.session_state._warn_filename = "warning_forecasts.csv"
     else:
         replay_src = st.sidebar.file_uploader("evaluation/replay_forecasts.csv", type="csv")
         ready_src = st.sidebar.file_uploader("data/model_ready_hourly.csv (optional)", type="csv")
-        alerts_src = st.sidebar.file_uploader("ensemble_binary/alert_predictions.csv (optional)", type="csv")
+        alerts_src = st.sidebar.file_uploader("warning/warning_forecasts.csv (optional)", type="csv")
+        st.session_state._warn_filename = getattr(alerts_src, "name", "warning_forecasts.csv") if alerts_src is not None else "warning_forecasts.csv"
 
     for label, src, loader, slot in [
         ("replay_forecasts.csv", replay_src, load_replay_forecasts, "replay"),
         ("model_ready_hourly.csv", ready_src, load_model_ready, "ready"),
-        ("alert_predictions.csv", alerts_src, load_alert_predictions, "alerts"),
+        (st.session_state.get("_warn_filename", "warning_forecasts.csv"), alerts_src, load_warning_forecasts, "alerts"),
     ]:
         if src is None:
             continue
@@ -2373,10 +2433,10 @@ def load_inputs_from_sidebar() -> tuple[
         "\n".join([
             f"- `model_ready_hourly.csv`: {'Loaded' if ready_df is not None else 'Not found'}",
             f"- `replay_forecasts.csv`: {'Loaded' if replay_df is not None else 'Not found'}",
-            f"- `alert_predictions.csv`: {'Loaded' if alerts_df is not None else 'Not found (optional)'}",
+            f"- `{st.session_state.get('_warn_filename', 'warning_forecasts.csv')}`: {'Loaded' if alerts_df is not None else 'Not found (optional)'}",
         ])
     )
-    return replay_df, ready_df, alerts_df, False
+    return replay_df, ready_df, alerts_df
 
 
 # ---------------------------------------------------------------------------
@@ -2400,11 +2460,11 @@ def main() -> None:
     inject_theme_css(theme, st.session_state.sidebar_hidden)
     render_top_bar()
 
-    replay_df, ready_df, alerts_df, is_demo = load_inputs_from_sidebar()
-    render_hero(is_demo=is_demo)
+    replay_df, ready_df, alerts_df = load_inputs_from_sidebar()
+    render_hero()
 
     if replay_df is None and ready_df is None and alerts_df is None:
-        st.info("Select Demo placeholder data, Local folder, or Upload files in the sidebar to begin.")
+        st.info("Select Local folder or Upload files in the sidebar to load your AQI Watch CSV files.")
         return
 
     st.sidebar.divider()
@@ -2467,20 +2527,21 @@ def main() -> None:
         index=qp_period_map.get(_qp_get("period", ""), 0),
     )
 
+    has_horizon_warnings = alerts_df is not None and bool((alerts_df["horizon"] == horizon).any())
     if is_pm_layer:
         effective_layer = "Daily Mean PM2.5 (ug/m3)"
-    elif not is_demo and period_filter == "Training / Validation" and alerts_df is not None:
+    elif period_filter == "Training / Validation" and has_horizon_warnings:
         effective_layer = "24h warning ensemble"
         st.sidebar.caption(
-            "Logistic Regression forecasts cover the test set only; showing the warning ensemble for Training / Validation."
+            "Logistic Regression forecasts cover the test set only; showing early warnings for Training / Validation."
         )
-    elif replay_df is not None and alerts_df is not None and horizon == 24:
+    elif replay_df is not None and has_horizon_warnings:
         effective_layer = "Combined (LR + 24h warning)"
     elif replay_df is not None:
         effective_layer = "Logistic Regression (3-class)"
-        if alerts_df is not None and horizon != 24:
+        if alerts_df is not None:
             st.sidebar.caption(
-                "Ensemble warning votes apply to the 24-hour horizon; showing Logistic Regression for this horizon."
+                f"No early-warning rows found for the {horizon}-hour horizon; showing Logistic Regression."
             )
     else:
         effective_layer = "24h warning ensemble"
@@ -2510,7 +2571,7 @@ def main() -> None:
     )
 
     hourly_df = build_hourly_view(
-        replay_df, ready_df, alerts_df, horizon, date_basis, period_filter, is_demo=is_demo
+        replay_df, ready_df, alerts_df, horizon, date_basis, period_filter
     )
     if hourly_df.empty:
         st.warning("No rows available for the selected filters.")
@@ -2592,7 +2653,7 @@ def main() -> None:
         render_kpis([
             ("Days Covered", f"{len(vis_daily):,}", f"{horizon}h horizon"),
             ("Scored Hours", f"{len(vis_hourly):,}", period_filter),
-            ("Warning Days", f"{int((vis_daily['z'] == 2).sum()):,}", ">= 2 of 3 voters"),
+            ("Warning Days", f"{int((vis_daily['z'] == 2).sum()):,}", "Score >= threshold"),
             ("Warning Hours", f"{int((vis_hourly['warning_flag'] == 1).sum()):,}", "Experimental watch"),
         ])
     else:
@@ -2622,7 +2683,7 @@ def main() -> None:
         "agg": "mode" if agg_rule.startswith("Most") else "worst",
         "eval": "1" if show_eval else "0",
         "years": ",".join(str(y) for y in years_to_show),
-        "src": st.session_state.get("_active_src_mode", "demo"),
+        "src": st.session_state.get("_active_src_mode", "local"),
     }
     if link_params["src"] == "local" and st.session_state.get("_active_folder"):
         link_params["folder"] = st.session_state._active_folder
@@ -2635,7 +2696,6 @@ def main() -> None:
         layer=effective_layer,
         palette_name=palette_name,
         horizon=horizon,
-        is_demo=is_demo,
         theme=theme,
         show_eval=show_eval,
         selected_day=st.session_state.selected_day,
@@ -2733,7 +2793,7 @@ def main() -> None:
 
     render_horizon_outlook(
         replay_df, ready_df, alerts_df, selected_day, date_basis, period_filter,
-        effective_layer, agg_rule, palette_name, theme, is_demo=is_demo,
+        effective_layer, agg_rule, palette_name, theme,
     )
 
     aud_options = ["All", "Residents", "Schools", "Local Government"]
@@ -2766,15 +2826,19 @@ def main() -> None:
             table_df["LR forecast"] = day_df["pred_class"]
         if day_df["actual_class"].notna().any():
             table_df["Actual target"] = day_df["actual_class"]
+        if "unhealthy_score" in day_df.columns and day_df["unhealthy_score"].notna().any():
+            table_df["Unhealthy score"] = day_df["unhealthy_score"].round(4)
         if day_df["warning_flag"].notna().any():
-            for voter in VOTER_COLS:
-                table_df[voter] = day_df[voter].astype("Int64")
-            table_df["Majority vote"] = np.where(day_df["warning_flag"] == 1, "Warning", "No")
+            if all(v in day_df.columns for v in VOTER_COLS):
+                for voter in VOTER_COLS:
+                    table_df[voter] = day_df[voter].astype("Int64")
+            table_df["Early warning"] = np.where(day_df["warning_flag"] == 1, "Warning", "No")
         st.dataframe(table_df, **stretch_kwargs(), hide_index=True)
 
     export_cols = [
         "cal_date", "label", "n_hours", "cov_pct", "pm_mean", "pm_max",
         "pred_good", "pred_fair", "pred_unh", "act_unh", "warn_hours", "warn_pct",
+        "score_mean", "score_max",
     ]
     st.download_button(
         "Download daily heatmap CSV",
