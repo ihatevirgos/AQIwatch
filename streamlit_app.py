@@ -6,7 +6,7 @@ using stacked yearly Mon-Sun calendar heatmaps.
 Designed for residents, schools, and local government.
 
 Supports both saved CSV snapshots and live updates for Ortigas (#3015285):
-  - Live OpenAQ v3 PM2.5 readings + Open-Meteo weather forecasts (hourly refresh)
+  - Live refresh: new OpenAQ v3 PM2.5 + Open-Meteo hours run through app/refresh_forecast.py (trained model, hourly)
   - evaluation/replay_forecasts.csv        (3-class Logistic Regression forecasts)
   - data/model_ready_hourly.csv            (optional: actual targets & PM2.5)
   - warning/warning_forecasts.csv          (optional: early warnings & unhealthy score)
@@ -24,9 +24,7 @@ import os
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
-import json
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
 import numpy as np
 import pandas as pd
@@ -135,10 +133,6 @@ THEMES: dict[str, dict[str, str]] = {
 # ---------------------------------------------------------------------------
 
 LOCAL_TZ = "Asia/Manila"
-ORTIGAS_LOCATION_ID = 3015285
-ORTIGAS_PM25_SENSOR_ID = 10253230
-ORTIGAS_LAT = 14.5869
-ORTIGAS_LON = 121.0614
 CLASS_NAMES = ["Good", "Fair", "Unhealthy or worse"]
 CLASS_TO_CODE = {name: idx for idx, name in enumerate(CLASS_NAMES)}
 CODE_TO_CLASS = {idx: name for idx, name in enumerate(CLASS_NAMES)}
@@ -1586,151 +1580,21 @@ def _pm25_to_class(val: float) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Live OpenAQ v3 + Open-Meteo refresh & maintenance diagnostics
+# Live refresh: the same cleaning, features and trained model as app/refresh_forecast.py
 # ---------------------------------------------------------------------------
 
 
-def _http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 12) -> dict[str, Any]:
-    req = Request(url, headers=headers or {"User-Agent": "AQI-Watch-Ortigas/1.0"})
-    with urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+@st.cache_data(ttl=3600, show_spinner="Fetching new hours and retraining the forecast model...")
+def refresh_live_data(folder: str, openaq_api_key: str) -> str:
+    """Rewrite the folder's recorded_hourly.csv and latest_forecasts.csv; cached for an hour."""
+    from app.refresh_forecast import main as refresh_forecast
 
-
-def _compute_live_forecasts_from_series(
-    hourly_pm: pd.DataFrame,
-    weather_df: pd.DataFrame | None,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Build model_ready-compatible actuals plus 24h-72h risk forecasts and warning scores."""
-    df = hourly_pm.copy().sort_values("issue_ts").reset_index(drop=True)
-    # Allow partial trailing 24h windows on sparse live sensor feeds
-    df["pm25_24h"] = df["pm25_raw"].rolling(24, min_periods=1).mean().round(2)
-    df["pm25_interpolated"] = 0
-    df["split"] = "live"
-    df["risk_class"] = df["pm25_24h"].map(lambda v: _pm25_to_class(v) if pd.notna(v) else pd.NA)
-    for h in HORIZONS:
-        df[f"target_{h}h"] = pd.NA
-
-    if weather_df is not None and not weather_df.empty:
-        df = df.merge(weather_df, on="issue_ts", how="left")
-    else:
-        for c in ("temp_c", "rh_pct", "wind_kmh", "precip_mm"):
-            df[c] = np.nan
-
-    rain_adj = np.where(df["precip_mm"].fillna(0.0) >= 2.0, -1.8, 0.0)
-    wind_adj = np.where(
-        df["wind_kmh"].fillna(8.0) >= 14.0,
-        -1.2,
-        np.where(df["wind_kmh"].fillna(8.0) <= 4.0, 1.4, 0.0),
-    )
-    weather_delta = rain_adj + wind_adj
-
-    replay_rows: dict[str, Any] = {
-        "datetime_local": df["issue_ts"].dt.strftime("%Y-%m-%d %H:%M:%S%z"),
-        "issue_ts": df["issue_ts"],
-    }
-    warn_frames = []
-    for h in HORIZONS:
-        proj = (df["pm25_24h"] + weather_delta * (0.5 + h / 144.0)).clip(lower=0.0)
-        replay_rows[f"Logistic Regression {h}h"] = proj.map(
-            lambda v: _pm25_to_class(v) if pd.notna(v) else pd.NA
-        )
-        z_logit = (proj - 35.0) / (3.0 + 0.02 * h)
-        u_score = np.where(proj.notna(), np.round(1.0 / (1.0 + np.exp(-z_logit)), 4), np.nan)
-        e_warn = np.where(pd.notna(u_score), (u_score >= 0.05).astype(float), np.nan)
-        warn_frames.append(pd.DataFrame({
-            "period": "live",
-            "horizon": pd.Series([h] * len(df), dtype="Int64"),
-            "issue_ts": df["issue_ts"],
-            "early_warning": e_warn,
-            "unhealthy_score": u_score,
-            "threshold": 0.05,
-            "warning_source": "live",
-        }))
-
-    ready_out = df[
-        ["issue_ts", "split", "pm25_24h", "risk_class", "target_24h", "target_48h", "target_72h", "pm25_interpolated"]
-    ].dropna(subset=["issue_ts"]).reset_index(drop=True)
-    replay_out = pd.DataFrame(replay_rows).dropna(subset=["issue_ts"]).reset_index(drop=True)
-    warn_out = pd.concat(warn_frames, ignore_index=True).dropna(subset=["issue_ts", "horizon"]).reset_index(drop=True)
-    return replay_out, ready_out, warn_out
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def fetch_live_ortigas_snapshot(openaq_api_key: str = "", lookback_days: int = 7) -> dict[str, Any]:
-    """Fetch recent hourly PM2.5 from OpenAQ v3 (#3015285) and weather from Open-Meteo."""
-    now_manila = pd.Timestamp.now(tz=LOCAL_TZ).floor("h")
-    start_manila = now_manila - pd.Timedelta(days=lookback_days)
-    start_iso = start_manila.tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
-    end_iso = now_manila.tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    om_url = (
-        f"https://api.open-meteo.com/v1/forecast?"
-        f"latitude={ORTIGAS_LAT}&longitude={ORTIGAS_LON}"
-        f"&hourly=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m"
-        f"&past_days={min(lookback_days, 14)}&forecast_days=4"
-        f"&timezone=Asia%2FManila"
-    )
-    om_json = _http_get_json(om_url)
-    hourly_om = om_json.get("hourly", {})
-    weather_df = pd.DataFrame({
-        "issue_ts": parse_manila_ts(pd.Series(hourly_om.get("time", []))),
-        "temp_c": pd.to_numeric(hourly_om.get("temperature_2m", []), errors="coerce"),
-        "rh_pct": pd.to_numeric(hourly_om.get("relative_humidity_2m", []), errors="coerce"),
-        "precip_mm": pd.to_numeric(hourly_om.get("precipitation", []), errors="coerce"),
-        "wind_kmh": pd.to_numeric(hourly_om.get("wind_speed_10m", []), errors="coerce"),
-    }).dropna(subset=["issue_ts"]).drop_duplicates("issue_ts", keep="last")
-
-    headers = {"User-Agent": "AQI-Watch-Ortigas/1.0"}
-    key = (openaq_api_key or default_openaq_key()).strip()
-    if not key:
-        raise ValueError("No OpenAQ API key: set OPENAQ_API_KEY in the environment, .streamlit/secrets.toml or notebooks/.env.")
-    if key:
-        headers["X-API-Key"] = key
-
-    pm25_sensor_id: int | None = ORTIGAS_PM25_SENSOR_ID
-    if pm25_sensor_id is None:
-        loc_json = _http_get_json(f"https://api.openaq.org/v3/locations/{ORTIGAS_LOCATION_ID}", headers=headers)
-        results = loc_json.get("results") or []
-        sensors = results[0].get("sensors", []) if results else []
-        for s in sensors:
-            param = s.get("parameter") or {}
-            if str(param.get("name", "")).lower() in ("pm25", "pm2.5"):
-                pm25_sensor_id = s.get("id")
-                break
-        if pm25_sensor_id is None:
-            raise ValueError(f"No PM2.5 sensor found on OpenAQ location #{ORTIGAS_LOCATION_ID}.")
-
-    meas_url = (
-        f"https://api.openaq.org/v3/sensors/{pm25_sensor_id}/hours"
-        f"?datetime_from={start_iso}&datetime_to={end_iso}&limit=1000"
-    )
-    meas_json = _http_get_json(meas_url, headers=headers)
-    rows = []
-    for item in meas_json.get("results") or []:
-        period = item.get("period") or {}
-        dt_from = (period.get("datetimeFrom") or {}).get("utc") or (period.get("datetimeTo") or {}).get("utc")
-        val = item.get("value")
-        if dt_from is not None and val is not None:
-            rows.append({"dt_utc": dt_from, "pm25_raw": float(val)})
-    if not rows:
-        raise ValueError("OpenAQ returned zero hourly PM2.5 records for the requested window.")
-
-    pm_df = pd.DataFrame(rows)
-    pm_df["issue_ts"] = parse_manila_ts(pm_df["dt_utc"]).dt.floor("h")
-    pm_df = pm_df.groupby("issue_ts", as_index=False)["pm25_raw"].mean()
-
-    grid = pd.DataFrame({"issue_ts": pd.date_range(start_manila, now_manila, freq="h", tz=LOCAL_TZ)})
-    hourly_pm = grid.merge(pm_df, on="issue_ts", how="left")
-    replay_df, ready_df, warn_df = _compute_live_forecasts_from_series(hourly_pm, weather_df)
-    return {
-        "replay_df": replay_df,
-        "ready_df": ready_df,
-        "alerts_df": warn_df,
-        "fetched_at": pd.Timestamp.now(tz=LOCAL_TZ).strftime("%Y-%m-%d %H:%M %Z"),
-        "sensor_id": pm25_sensor_id,
-        "valid_hours": int(hourly_pm["pm25_raw"].notna().sum()),
-        "total_hours": int(len(hourly_pm)),
-    }
+    try:
+        summary = refresh_forecast(Path(folder), openaq_api_key or None)
+    except SystemExit as exc:  # the script reports failed checks this way
+        raise RuntimeError(str(exc)) from None
+    read_csv_cached.clear()  # the refreshed CSVs keep their paths
+    return summary
 
 
 def render_user_guide_section() -> None:
@@ -1738,7 +1602,7 @@ def render_user_guide_section() -> None:
     st.markdown("### How to Use AQI Watch")
     st.markdown(
         "\n".join([
-            "1. **Choose a Data Source** in the sidebar: *Local folder* for exported notebook CSVs, *Upload files* for manual CSV uploads, or *Live refresh (OpenAQ + Open-Meteo)* to pull recent hourly PM2.5 readings for Ortigas (#3015285) alongside Open-Meteo weather forecasts (cached hourly, `ttl=3600`).",
+            "1. **Choose a Data Source** in the sidebar: *Local folder* for exported notebook CSVs, *Upload files* for manual CSV uploads, or *Live refresh (OpenAQ + Open-Meteo)* to fetch the newest PM2.5 and weather hours for Ortigas (#3015285) and forecast them with the trained Logistic Regression, exactly as `app/refresh_forecast.py` does (at most once an hour). Live refresh needs the saved data folder, because the model is retrained from it.",
             "2. **Switch Layer and Horizon** using the sidebar or the inline bar above the KPI cards: *Predicted Risk* shows 24-, 48-, or 72-hour DENR risk categories with optional early-warning overlays, while *Recorded + Forecast PM2.5* plots the trailing 24-hour mean PM2.5 concentration, with dashed squares for the latest 24-72 hour forecast.",
             "3. **Inspect Any Day** by clicking a colored square on the yearly heatmap (or using `< Prev`, `Today` / `Latest day`, `Next >`, or *Or pick a custom date*). Hover tooltips show share-of-day percentages by default; toggle *Show technical evaluation details* in the sidebar for raw counts, decimal warning scores, and thresholds.",
             "4. **Filter Role Guidance** inside the Day Inspector between *All*, *Residents*, *Schools*, and *Local Government*.",
@@ -2613,6 +2477,7 @@ def load_inputs_from_sidebar() -> tuple[
         "local" if mode == "Local folder" else ("live" if mode.startswith("Live") else "upload")
     )
 
+    live_key = None
     if mode == "Live refresh (OpenAQ + Open-Meteo)":
         api_key = st.sidebar.text_input(
             "OpenAQ v3 API key",
@@ -2620,63 +2485,10 @@ def load_inputs_from_sidebar() -> tuple[
             type="password",
             help="OpenAQ v3 requires an X-API-Key header for live sensor queries.",
         )
-        lookback = st.sidebar.slider("Lookback window (days)", min_value=2, max_value=14, value=7)
         if st.sidebar.button("Refresh live data now", key="btn_refresh_live", **stretch_kwargs()):
-            fetch_live_ortigas_snapshot.clear()
-        try:
-            snap = fetch_live_ortigas_snapshot(openaq_api_key=api_key, lookback_days=lookback)
-            live_replay = snap["replay_df"]
-            live_ready = snap["ready_df"]
-            live_alerts = snap["alerts_df"]
-
-            # Preserve past days from local exported CSVs when present alongside live readings
-            hist_folder = Path(_qp_get("folder", "") or default_folder).expanduser()
-            hist_ready_p = hist_folder / "data" / "model_ready_hourly.csv"
-            hist_replay_p = hist_folder / "evaluation" / "replay_forecasts.csv"
-            hist_warn_p = hist_folder / "warning" / "warning_forecasts.csv"
-            if hist_ready_p.exists():
-                try:
-                    hist_ready = load_model_ready(hist_ready_p)
-                    live_ready = (
-                        pd.concat([hist_ready, live_ready], ignore_index=True)
-                        .drop_duplicates("issue_ts", keep="last")
-                        .sort_values("issue_ts")
-                        .reset_index(drop=True)
-                    )
-                except Exception:
-                    pass
-            if hist_replay_p.exists():
-                try:
-                    hist_replay = load_replay_forecasts(hist_replay_p)
-                    live_replay = (
-                        pd.concat([hist_replay, live_replay], ignore_index=True)
-                        .drop_duplicates("issue_ts", keep="last")
-                        .sort_values("issue_ts")
-                        .reset_index(drop=True)
-                    )
-                except Exception:
-                    pass
-            if hist_warn_p.exists():
-                try:
-                    hist_warn = load_warning_forecasts(hist_warn_p)
-                    live_alerts = (
-                        pd.concat([hist_warn, live_alerts], ignore_index=True)
-                        .drop_duplicates(["issue_ts", "horizon"], keep="last")
-                        .sort_values(["issue_ts", "horizon"])
-                        .reset_index(drop=True)
-                    )
-                except Exception:
-                    pass
-
-            st.session_state._hero_badge = f"Live Feed · {snap['fetched_at']}"
-            st.sidebar.caption(
-                f"Fetched {snap['valid_hours']}/{snap['total_hours']} valid OpenAQ hours "
-                f"(sensor #{snap['sensor_id']}) + Open-Meteo forecast (past days preserved)."
-            )
-            return live_replay, live_ready, live_alerts
-        except Exception as exc:
-            st.sidebar.error(f"Live refresh failed: {exc}. Falling back to Local folder if available.")
-            mode = "Local folder"
+            refresh_live_data.clear()
+        live_key = api_key
+        mode = "Local folder"
 
     replay_df = ready_df = alerts_df = None
     replay_src = ready_src = alerts_src = None
@@ -2690,6 +2502,13 @@ def load_inputs_from_sidebar() -> tuple[
         )
         st.session_state._active_folder = folder_str
         folder = Path(folder_str).expanduser()
+        if live_key is not None:
+            try:
+                summary = refresh_live_data(str(folder), live_key)
+                st.session_state._hero_badge = f"Live Feed · {summary}"
+                st.sidebar.caption(f"Live refresh: {summary}. Trained Logistic Regression; refreshed at most hourly.")
+            except Exception as exc:
+                st.sidebar.error(f"Live refresh failed: {exc}. Showing the last saved data.")
         if (folder / "evaluation" / "replay_forecasts.csv").exists():
             replay_src = folder / "evaluation" / "replay_forecasts.csv"
         if (folder / "data" / "model_ready_hourly.csv").exists():
